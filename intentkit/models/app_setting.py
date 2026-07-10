@@ -21,11 +21,14 @@ class SystemMessageType(str, Enum):
     INSUFFICIENT_BALANCE = "insufficient_balance"
     AGENT_INTERNAL_ERROR = "agent_internal_error"
     STEP_LIMIT_EXCEEDED = "step_limit_exceeded"
-    SKILL_INTERRUPTED = "skill_interrupted"
+    TOOL_INTERRUPTED = "tool_interrupted"
     HOURLY_BUDGET_EXCEEDED = "hourly_budget_exceeded"
     RECURSION_LIMIT_EXCEEDED = "recursion_limit_exceeded"
     TIMEOUT_ERROR = "timeout_error"
     IMAGE_INPUT_NOT_SUPPORTED = "image_input_not_supported"
+    AUDIO_INPUT_NOT_SUPPORTED = "audio_input_not_supported"
+    VIDEO_INPUT_NOT_SUPPORTED = "video_input_not_supported"
+    FILE_INPUT_NOT_SUPPORTED = "file_input_not_supported"
 
 
 # Default system messages
@@ -35,11 +38,14 @@ DEFAULT_SYSTEM_MESSAGES = {
     "insufficient_balance": "You don't have enough credits to complete this action.",
     "agent_internal_error": "Something went wrong. Please try again.",
     "step_limit_exceeded": "This Agent tried to process too many steps. Please try again later or contact the agent owner to enable super mode.",
-    "skill_interrupted": "You were interrupted after executing a skill. Please retry with caution to avoid repeating the skill.",
+    "tool_interrupted": "You were interrupted after executing a tool. Please retry with caution to avoid repeating the tool.",
     "hourly_budget_exceeded": "Hourly budget exceeded. Please try again later.",
     "recursion_limit_exceeded": "The agent reached the maximum recursion limit. Please type 'continue' to resume execution.",
     "timeout_error": "Network request timed out or the LLM is overloaded. Please try again.",
     "image_input_not_supported": "This agent's current model does not support image input. Please switch to an image-capable model or send text instead.",
+    "audio_input_not_supported": "This agent's current model does not support audio input. Please switch to an audio-capable model or send text instead.",
+    "video_input_not_supported": "This agent's current model does not support video input. Please switch to a video-capable model or send text instead.",
+    "file_input_not_supported": "This agent's current model does not support file input. Please switch to a file-capable model or send text instead.",
 }
 
 # In-memory cache for app settings

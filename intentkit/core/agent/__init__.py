@@ -5,6 +5,13 @@ from .analytics import (
     update_agents_assets,
     update_agents_statistics,
 )
+from .info import (
+    AgentInfo,
+    attach_agent_info,
+    get_agent_info,
+    get_agent_infos,
+    invalidate_agent_info,
+)
 from .management import (
     backfill_agent_avatar,
     create_agent,
@@ -14,10 +21,16 @@ from .management import (
 )
 from .notifications import send_agent_notification
 from .public_info import override_public_info, update_public_info
+from .publish import publish_agent, unpublish_agent
 from .queries import get_agent, get_agent_by_id_or_slug, iterate_agent_id_batches
 from .wallet import process_agent_wallet, set_agent_safe_token_spending_limit
 
 __all__ = [
+    "AgentInfo",
+    "attach_agent_info",
+    "get_agent_info",
+    "get_agent_infos",
+    "invalidate_agent_info",
     "get_agent",
     "get_agent_by_id_or_slug",
     "iterate_agent_id_batches",
@@ -36,4 +49,6 @@ __all__ = [
     "update_agents_statistics",
     "update_public_info",
     "override_public_info",
+    "publish_agent",
+    "unpublish_agent",
 ]

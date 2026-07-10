@@ -6,11 +6,12 @@ import pytest
 
 from intentkit.abstracts.graph import AgentContext
 from intentkit.core.prompt import (
+    _build_user_info_section,
     build_sub_agents_section,
     build_system_prompt,
-    build_system_skills_section,
+    build_system_tools_section,
 )
-from intentkit.core.system_skills import (
+from intentkit.core.system_tools import (
     call_agent,
     create_activity,
     create_post,
@@ -22,14 +23,14 @@ from intentkit.core.system_skills import (
 )
 
 
-class TestSystemSkillsSection:
+class TestSystemToolsSection:
     @staticmethod
     def _make_agent(**overrides):
         agent = MagicMock()
         agent.is_activity_enabled = overrides.get("is_activity_enabled", True)
         agent.is_post_enabled = overrides.get("is_post_enabled", True)
         agent.enable_long_term_memory = overrides.get("enable_long_term_memory", False)
-        agent.skills = None
+        agent.tools = None
         agent.telegram_entrypoint_enabled = False
         return agent
 
@@ -38,7 +39,7 @@ class TestSystemSkillsSection:
         context = MagicMock(spec=AgentContext)
         context.is_private = True
 
-        result = build_system_skills_section(agent, context)
+        result = build_system_tools_section(agent, context)
         assert "update_memory" in result
 
     def test_excludes_update_memory_when_disabled(self):
@@ -46,7 +47,7 @@ class TestSystemSkillsSection:
         context = MagicMock(spec=AgentContext)
         context.is_private = True
 
-        result = build_system_skills_section(agent, context)
+        result = build_system_tools_section(agent, context)
         assert "update_memory" not in result
 
     def test_excludes_update_memory_when_none(self):
@@ -54,33 +55,33 @@ class TestSystemSkillsSection:
         context = MagicMock(spec=AgentContext)
         context.is_private = True
 
-        result = build_system_skills_section(agent, context)
+        result = build_system_tools_section(agent, context)
         assert "update_memory" not in result
 
-    def test_excludes_call_agent_from_system_skills_section(self):
+    def test_excludes_call_agent_from_system_tools_section(self):
         agent = self._make_agent()
         context = MagicMock(spec=AgentContext)
         context.is_private = True
 
-        result = build_system_skills_section(agent, context)
+        result = build_system_tools_section(agent, context)
         assert "call_agent" not in result
 
-    def test_excludes_post_skills_when_disabled(self):
+    def test_excludes_post_tools_when_disabled(self):
         agent = self._make_agent(is_post_enabled=False)
         context = MagicMock(spec=AgentContext)
         context.is_private = True
 
-        result = build_system_skills_section(agent, context)
+        result = build_system_tools_section(agent, context)
         assert "create_post" not in result
         assert "get_post" not in result
         assert "recent_posts" not in result
 
-    def test_excludes_activity_skills_when_disabled(self):
+    def test_excludes_activity_tools_when_disabled(self):
         agent = self._make_agent(is_activity_enabled=False)
         context = MagicMock(spec=AgentContext)
         context.is_private = True
 
-        result = build_system_skills_section(agent, context)
+        result = build_system_tools_section(agent, context)
         assert "create_activity" not in result
         assert "recent_activities" not in result
 
@@ -95,7 +96,7 @@ class TestBuildSystemPromptMemory:
         agent.enable_long_term_memory = True
         agent.is_activity_enabled = True
         agent.is_post_enabled = True
-        agent.skills = None
+        agent.tools = None
         agent.telegram_entrypoint_enabled = False
         agent.purpose = None
         agent.personality = None
@@ -143,7 +144,7 @@ class TestBuildSystemPromptMemory:
         agent.enable_long_term_memory = True
         agent.is_activity_enabled = True
         agent.is_post_enabled = True
-        agent.skills = None
+        agent.tools = None
         agent.telegram_entrypoint_enabled = False
         agent.purpose = None
         agent.personality = None
@@ -190,7 +191,7 @@ class TestBuildSystemPromptMemory:
         agent.enable_long_term_memory = False
         agent.is_activity_enabled = True
         agent.is_post_enabled = True
-        agent.skills = None
+        agent.tools = None
         agent.telegram_entrypoint_enabled = False
         agent.purpose = None
         agent.personality = None
@@ -228,8 +229,8 @@ class TestBuildSystemPromptMemory:
         assert "## Memory" not in result
 
 
-class TestSystemSkillInstances:
-    """Test that system skill singleton instances are correctly initialized."""
+class TestSystemToolInstances:
+    """Test that system tool singleton instances are correctly initialized."""
 
     def test_current_time_instance(self):
         assert current_time.name == "current_time"
@@ -358,7 +359,7 @@ class TestSubAgentsPromptSection:
         agent.enable_long_term_memory = False
         agent.is_activity_enabled = True
         agent.is_post_enabled = True
-        agent.skills = None
+        agent.tools = None
         agent.telegram_entrypoint_enabled = False
         agent.purpose = None
         agent.personality = None
@@ -406,3 +407,51 @@ class TestSubAgentsPromptSection:
 
         assert "## Sub-Agents" in result
         assert "helper-bot: Help with tasks" in result
+
+
+class TestBuildUserInfoSection:
+    @pytest.mark.asyncio
+    async def test_includes_timezone_and_language(self):
+        context = MagicMock(spec=AgentContext)
+        context.user_id = "user-1"
+
+        user = MagicMock()
+        user.evm_wallet_address = None
+        user.email = None
+        user.x_username = None
+        user.telegram_username = None
+        user.timezone = "Asia/Shanghai"
+        user.language = "zh-CN"
+
+        with patch(
+            "intentkit.core.prompt.User.get",
+            new=AsyncMock(return_value=user),
+        ):
+            result = await _build_user_info_section(context)
+
+        assert "## User Info" in result
+        assert "User Timezone: Asia/Shanghai" in result
+        assert "User Preferred Language: zh-CN" in result
+
+    @pytest.mark.asyncio
+    async def test_omits_locale_lines_when_unset(self):
+        context = MagicMock(spec=AgentContext)
+        context.user_id = "user-1"
+
+        user = MagicMock()
+        user.evm_wallet_address = None
+        user.email = "u@example.com"
+        user.x_username = None
+        user.telegram_username = None
+        user.timezone = None
+        user.language = None
+
+        with patch(
+            "intentkit.core.prompt.User.get",
+            new=AsyncMock(return_value=user),
+        ):
+            result = await _build_user_info_section(context)
+
+        assert "User Timezone" not in result
+        assert "User Preferred Language" not in result
+        assert "User Email: u@example.com" in result

@@ -178,7 +178,7 @@ def test_csv_loads_cached_input_price_for_claude():
         mock_config.deepseek_api_key = None
         mock_config.xai_api_key = None
         mock_config.openrouter_api_key = "or-test-key"
-        mock_config.minimax_api_key = None
+        mock_config.minimax_plan_api_key = None
         mock_config.openai_compatible_api_key = None
         mock_config.openai_compatible_base_url = None
         mock_config.openai_compatible_model = None
@@ -194,15 +194,15 @@ def test_csv_loads_cached_input_price_for_claude():
     assert claude.input_price == Decimal("3")
 
 
-def test_csv_cached_input_price_none_for_deepseek():
-    """DeepSeek V3.2 has no cached_input_price in CSV — should be None."""
+def test_csv_cached_input_price_for_deepseek():
+    """DeepSeek V4 Flash (deepseek provider) ships with cache-hit pricing of 0.0028/1M tokens."""
     with patch("intentkit.models.llm.config") as mock_config:
         mock_config.openai_api_key = None
         mock_config.google_api_key = None
         mock_config.deepseek_api_key = "ds-test-key"
         mock_config.xai_api_key = None
         mock_config.openrouter_api_key = None
-        mock_config.minimax_api_key = None
+        mock_config.minimax_plan_api_key = None
         mock_config.openai_compatible_api_key = None
         mock_config.openai_compatible_base_url = None
         mock_config.openai_compatible_model = None
@@ -212,20 +212,21 @@ def test_csv_cached_input_price_none_for_deepseek():
 
         models = load_default_llm_models()
 
-    deepseek = models.get("deepseek:deepseek-chat")
+    deepseek = models.get("deepseek:deepseek-v4-flash")
     assert deepseek is not None
-    assert deepseek.cached_input_price is None
+    assert deepseek.cached_input_price == Decimal("0.0028")
+    assert deepseek.input_price == Decimal("0.14")
 
 
 def test_csv_cached_input_price_for_grok4():
-    """Grok 4.20 should have cached_input_price=0.2."""
+    """Grok 4.20 (non-reasoning) should have cached_input_price=0.125."""
     with patch("intentkit.models.llm.config") as mock_config:
         mock_config.openai_api_key = None
         mock_config.google_api_key = None
         mock_config.deepseek_api_key = None
         mock_config.xai_api_key = "xai-test-key"
         mock_config.openrouter_api_key = None
-        mock_config.minimax_api_key = None
+        mock_config.minimax_plan_api_key = None
         mock_config.openai_compatible_api_key = None
         mock_config.openai_compatible_base_url = None
         mock_config.openai_compatible_model = None
@@ -235,6 +236,6 @@ def test_csv_cached_input_price_for_grok4():
 
         models = load_default_llm_models()
 
-    grok4 = models.get("xai:grok-4.20-0309-reasoning")
+    grok4 = models.get("xai:grok-4.20-non-reasoning")
     assert grok4 is not None
-    assert grok4.cached_input_price == Decimal("0.2")
+    assert grok4.cached_input_price == Decimal("0.125")

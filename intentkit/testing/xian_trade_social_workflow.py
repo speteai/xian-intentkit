@@ -15,11 +15,11 @@ from xian_py.models import IndexedEvent
 
 from intentkit.abstracts.graph import AgentContext
 from intentkit.core.xian_event_triggers import XianEventTask, XianEventTriggerService
-from intentkit.models.agent.autonomous import XianEventTrigger
+from intentkit.models.autonomous import XianEventTrigger
 from intentkit.models.chat import AuthorType
-from intentkit.skills.telegram.send_message import TelegramSendMessage
-from intentkit.skills.twitter.post_tweet import TwitterPostTweet
-from intentkit.skills.xian.dex_trade import XianDexTrade
+from intentkit.tools.telegram.send_message import TelegramSendMessage
+from intentkit.tools.twitter.post_tweet import TwitterPostTweet
+from intentkit.tools.xian.dex_trade import XianDexTrade
 
 
 class FakeRedis:
@@ -79,10 +79,10 @@ class TestAgent:
     id: str
     network_id: str
     wallet_provider: str
-    skills: dict[str, dict[str, Any]]
+    tools: dict[str, dict[str, Any]]
 
-    def skill_config(self, category: str) -> dict[str, Any]:
-        return self.skills.get(category, {})
+    def tool_config(self, category: str) -> dict[str, Any]:
+        return self.tools.get(category, {})
 
 
 @dataclass
@@ -243,7 +243,7 @@ async def _workflow_runner(
     twitter_tool = TwitterPostTweet()
 
     with (
-        patch("intentkit.skills.base.IntentKitSkill.get_context", return_value=context),
+        patch("intentkit.tools.base.IntentKitTool.get_context", return_value=context),
         patch.object(
             XianDexTrade,
             "get_xian_provider",
@@ -279,7 +279,7 @@ async def run_trade_social_workflow_test(*, threshold_pct: float = 3.0) -> dict[
             id="agent-xian-trade-social",
             network_id="xian-localnet",
             wallet_provider="xian",
-            skills={
+            tools={
                 "telegram": {
                     "enabled": True,
                     "states": {"send_message": "private"},
@@ -300,10 +300,10 @@ async def run_trade_social_workflow_test(*, threshold_pct: float = 3.0) -> dict[
         )
 
         task = XianEventTask(
-            runtime_id=f"{agent.id}-task-1",
-            agent_id=agent.id,
-            agent_owner="system",
-            agent_name="Workflow Test Agent",
+            runtime_id="team-xian-trade-social-task-1",
+            team_id="team-xian-trade-social",
+            owner_user_id="system",
+            target_agent_id=agent.id,
             network_id="xian-localnet",
             task_id="task-1",
             prompt=(
@@ -342,11 +342,13 @@ async def run_trade_social_workflow_test(*, threshold_pct: float = 3.0) -> dict[
         )
 
         async def _patched_run_autonomous_task(
-            agent_id: str,
-            agent_owner: str,
+            team_id: str,
+            owner_user_id: str,
             task_id: str,
             prompt: str,
             has_memory: bool = True,
+            target_agent_id: str | None = None,
+            trigger: Any | None = None,
         ) -> None:
             await _workflow_runner(
                 agent=agent,

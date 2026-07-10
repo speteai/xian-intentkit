@@ -62,13 +62,6 @@ class AgentResponse(Agent):
             description="Solana wallet address of the agent",
         ),
     ]
-    xian_wallet_address: Annotated[
-        str | None,
-        PydanticField(
-            default=None,
-            description="Xian wallet address of the agent",
-        ),
-    ]
     has_twitter_linked: Annotated[
         bool,
         PydanticField(
@@ -163,7 +156,6 @@ class AgentResponse(Agent):
         cdp_wallet_address = agent_data.evm_wallet_address if agent_data else None
         evm_wallet_address = agent_data.evm_wallet_address if agent_data else None
         solana_wallet_address = agent_data.solana_wallet_address if agent_data else None
-        xian_wallet_address = agent_data.xian_wallet_address if agent_data else None
 
         # Process Twitter linked status
         has_twitter_linked = False
@@ -203,7 +195,6 @@ class AgentResponse(Agent):
             cdp_wallet_address=cdp_wallet_address,
             evm_wallet_address=evm_wallet_address,
             solana_wallet_address=solana_wallet_address,
-            xian_wallet_address=xian_wallet_address,
             has_twitter_linked=has_twitter_linked,
             linked_twitter_username=linked_twitter_username,
             linked_twitter_name=linked_twitter_name,
@@ -268,30 +259,6 @@ class AgentResponse(Agent):
         for field in privacy_fields:
             data.pop(field, None)
 
-        # Filter autonomous list to only keep safe fields
-        if "autonomous" in data and data["autonomous"]:
-            filtered_autonomous = []
-            for item in data["autonomous"]:
-                if isinstance(item, dict):
-                    # Only keep safe fields: id, name, description, enabled
-                    filtered_item = {
-                        key: item[key]
-                        for key in ["id", "name", "description", "enabled"]
-                        if key in item
-                    }
-                    filtered_autonomous.append(filtered_item)
-                else:
-                    # Handle AgentAutonomous objects
-                    item_dict = item.model_dump() if hasattr(item, "model_dump") else dict(item)
-                    # Only keep safe fields: id, name, description, enabled
-                    filtered_item = {
-                        key: item_dict[key]
-                        for key in ["id", "name", "description", "enabled"]
-                        if key in item_dict
-                    }
-                    filtered_autonomous.append(filtered_item)
-            data["autonomous"] = filtered_autonomous
-
         # Convert examples to AgentExample instances if they're dictionaries
         if "examples" in data and data["examples"]:
             converted_examples = []
@@ -304,31 +271,31 @@ class AgentResponse(Agent):
                     )
             data["examples"] = converted_examples
 
-        # Filter skills to only include enabled ones with specific configurations
-        if "skills" in data and data["skills"]:
-            filtered_skills = {}
-            for skill_name, skill_config in data["skills"].items():
-                if isinstance(skill_config, dict) and skill_config.get("enabled") is True:
-                    # Filter out disabled states from the skill configuration
-                    original_states = skill_config.get("states", {})
+        # Filter tools to only include enabled ones with specific configurations
+        if "tools" in data and data["tools"]:
+            filtered_tools = {}
+            for tool_name, tool_config in data["tools"].items():
+                if isinstance(tool_config, dict) and tool_config.get("enabled") is True:
+                    # Filter out disabled states from the tool configuration
+                    original_states = tool_config.get("states", {})
                     filtered_states = {
                         state_name: state_value
                         for state_name, state_value in original_states.items()
                         if state_value != "disabled"
                     }
 
-                    # Only include the skill if it has at least one non-disabled state
+                    # Only include the tool if it has at least one non-disabled state
                     if filtered_states:
                         filtered_config = {
-                            "enabled": skill_config["enabled"],
+                            "enabled": tool_config["enabled"],
                             "states": filtered_states,
                         }
                         # Add other non-sensitive config fields if needed
                         for key in ["public", "private"]:
-                            if key in skill_config:
-                                filtered_config[key] = skill_config[key]
-                        filtered_skills[skill_name] = filtered_config
-            data["skills"] = filtered_skills
+                            if key in tool_config:
+                                filtered_config[key] = tool_config[key]
+                        filtered_tools[tool_name] = filtered_config
+            data["tools"] = filtered_tools
 
         return data
 

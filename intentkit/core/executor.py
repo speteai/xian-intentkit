@@ -1,7 +1,7 @@
 """Agent executor building and caching.
 
 This module handles:
-- Building AI agent executors with LLM, skills, and middleware
+- Building AI agent executors with LLM, tools, and middleware
 - Caching executors with timestamp-based invalidation
 - Agent executor lifecycle management
 """
@@ -27,12 +27,12 @@ from intentkit.abstracts.graph import AgentContext, AgentState
 from intentkit.config.config import config
 from intentkit.config.db import get_checkpointer
 from intentkit.core.agent import get_agent
-from intentkit.core.system_skills import SystemSkill
+from intentkit.core.system_tools import SystemTool
 from intentkit.models.agent import Agent
 from intentkit.models.agent_data import AgentData
 from intentkit.models.llm import LLMProvider, create_llm_model
 from intentkit.models.llm_picker import pick_summarize_model, pick_tool_selector_model
-from intentkit.skills.base import IntentKitSkill
+from intentkit.tools.base import IntentKitTool
 from intentkit.utils.error import IntentKitAPIError
 
 logger = logging.getLogger(__name__)
@@ -61,7 +61,7 @@ def _should_retry_tool_failure(exc: Exception) -> bool:
 async def build_executor(
     agent: Agent,
     agent_data: AgentData,
-    custom_skills: Sequence[BaseTool] = (),
+    custom_tools: Sequence[BaseTool] = (),
 ) -> CompiledStateGraph[Any, Any, Any, Any]:
     """Build an AI agent executor with specified configuration and tools.
 
@@ -74,8 +74,8 @@ async def build_executor(
     Args:
         agent (Agent): Agent configuration object
         agent_data (AgentData): Agent data object
-        custom_skills (list[BaseTool], optional): Designed for advanced user who directly
-            call this function to inject custom skills into the agent tool node.
+        custom_tools (list[BaseTool], optional): Designed for advanced user who directly
+            call this function to inject custom tools into the agent tool node.
 
     Returns:
         CompiledStateGraph: Initialized LangChain agent
@@ -88,10 +88,12 @@ async def build_executor(
         TodoListMiddleware,
         ToolRetryMiddleware,
     )
+    from langchain_anthropic.middleware import AnthropicPromptCachingMiddleware
 
     from intentkit.core.middleware import (
         DynamicPromptMiddleware,
         EmptyContentSafetyMiddleware,
+        MediaBlockSanitizerMiddleware,
         SafeLLMToolSelectorMiddleware,
         StepTrackingMiddleware,
         SummarizationMiddleware,
@@ -112,74 +114,71 @@ async def build_executor(
     except RuntimeError:
         checkpointer = InMemorySaver()
 
-    # ==== Load skills
+    # ==== Load tools
     tools: list[BaseTool | dict[str, Any]] = []
     private_tools: list[BaseTool | dict[str, Any]] = []
 
-    if agent.skills:
-        for k, v in agent.skills.items():
+    if agent.tools:
+        for k, v in agent.tools.items():
             if not v.get("enabled", False):
                 continue
             try:
-                skill_module = importlib.import_module(f"intentkit.skills.{k}")
-                if hasattr(skill_module, "get_skills"):
+                tool_module = importlib.import_module(f"intentkit.tools.{k}")
+                if hasattr(tool_module, "get_tools"):
                     # all
-                    skill_tools = await skill_module.get_skills(
+                    tool_tools = await tool_module.get_tools(
                         v, False, agent_id=agent.id, agent=agent
                     )
-                    if skill_tools and len(skill_tools) > 0:
-                        tools.extend(skill_tools)
+                    if tool_tools and len(tool_tools) > 0:
+                        tools.extend(tool_tools)
                     # private
-                    skill_private_tools = await skill_module.get_skills(
+                    tool_private_tools = await tool_module.get_tools(
                         v, True, agent_id=agent.id, agent=agent
                     )
-                    if skill_private_tools and len(skill_private_tools) > 0:
-                        private_tools.extend(skill_private_tools)
+                    if tool_private_tools and len(tool_private_tools) > 0:
+                        private_tools.extend(tool_private_tools)
                 else:
-                    logger.error("Skill %s does not have get_skills function", k)
+                    logger.error("Tool %s does not have get_tools function", k)
             except ImportError as e:
-                logger.error("Could not import skill module: %s (%s)", k, e)
+                logger.error("Could not import tool module: %s (%s)", k, e)
 
-    # add custom skills to private tools
-    if custom_skills and len(custom_skills) > 0:
-        private_tools.extend(custom_skills)
+    # add custom tools to private tools
+    if custom_tools and len(custom_tools) > 0:
+        private_tools.extend(custom_tools)
 
-    # add system skills — each conditionally based on agent config and provider
-    from intentkit.core.system_skills import (
+    # add system tools — each conditionally based on agent config and provider
+    from intentkit.core.system_tools import (
         call_agent,
         create_activity,
         create_post,
         current_time,
         get_post,
         read_webpage_cloudflare,
-        read_webpage_zai,
         recent_activities,
         recent_posts,
-        search_web_zai,
+        store_image,
         update_memory,
+        web_search,
     )
 
     model_provider = llm_model.info.provider
 
-    # current_time: public skill, but OpenRouter uses server tool instead
-    if model_provider == LLMProvider.OPENROUTER:
-        datetime_tool: dict[str, Any] = {"type": "openrouter:datetime"}
-        tools.append(datetime_tool)
-        private_tools.append(datetime_tool)
-    else:
-        tools.append(current_time)
-        private_tools.append(current_time)
+    # current_time: system tool used by every provider. We intentionally do
+    # NOT use OpenRouter's openrouter:datetime server tool, so all agents share
+    # the same time behaviour (formatted time plus a Unix timestamp).
+    tools.append(current_time)
+    private_tools.append(current_time)
 
     # call_agent: only when sub-agents are configured
     if agent.sub_agents:
         private_tools.append(call_agent)
 
-    # activity skills: enabled by default
+    # activity tools: enabled by default
     if agent.is_activity_enabled:
         private_tools.append(create_activity)
         private_tools.append(recent_activities)
 
-    # post skills: enabled by default
+    # post tools: enabled by default
     if agent.is_post_enabled:
         private_tools.append(create_post)
         private_tools.append(get_post)
@@ -201,26 +200,40 @@ async def build_executor(
             tools.extend(search_tools)
             private_tools.extend(search_tools)
         elif model_provider == LLMProvider.OPENROUTER:
-            search_tool: dict[str, Any] = {"type": "openrouter:web_search"}
-            tools.append(search_tool)
-            private_tools.append(search_tool)
-            # OpenRouter doesn't have native webpage reading
-            if config.cloudflare_account_id and config.cloudflare_api_token:
-                tools.append(read_webpage_cloudflare)
-                private_tools.append(read_webpage_cloudflare)
+            # Pair web search with OpenRouter's web_fetch server tool so the
+            # agent can both discover and read pages natively, instead of our
+            # own webpage reader tool.
+            search_tools = [
+                {"type": "openrouter:web_search"},
+                {"type": "openrouter:web_fetch"},
+            ]
+            tools.extend(search_tools)
+            private_tools.extend(search_tools)
         elif model_provider == LLMProvider.GOOGLE:
             search_tools = [{"google_search": {}}, {"url_context": {}}]
             tools.extend(search_tools)
             private_tools.extend(search_tools)
         else:
-            # For other providers (e.g. compatible), use zai skills if configured
-            if config.zai_plan_api_key:
-                tools.extend([search_web_zai, read_webpage_zai])
-                private_tools.extend([search_web_zai, read_webpage_zai])
+            # Providers without a native search tool (deepseek, minimax,
+            # mimo_plan, ollama, *_compatible): use our unified web_search tool
+            # plus the Cloudflare webpage reader. Each self-checks its own
+            # config and raises a clear error if unconfigured.
+            tools.extend([web_search, read_webpage_cloudflare])
+            private_tools.extend([web_search, read_webpage_cloudflare])
 
-    # filter out unavailable skills
-    tools = [t for t in tools if not isinstance(t, IntentKitSkill) or t.available()]
-    private_tools = [t for t in private_tools if not isinstance(t, IntentKitSkill) or t.available()]
+        # store_image: paired with the search/reader tools above so the
+        # agent can persist URLs it discovered online. Registered for every
+        # provider — no native LLM search backs images into our S3, so the
+        # capability is provider-independent inside the search-enabled
+        # branch. Gated additionally on S3 config so we don't expose a tool
+        # that will always fail.
+        if config.aws_s3_bucket and config.aws_s3_cdn_url:
+            tools.append(store_image)
+            private_tools.append(store_image)
+
+    # filter out unavailable tools
+    tools = [t for t in tools if not isinstance(t, IntentKitTool) or t.available()]
+    private_tools = [t for t in private_tools if not isinstance(t, IntentKitTool) or t.available()]
 
     # filter the duplicate tools
     def _tool_key(tool: BaseTool | dict[str, Any]) -> str:
@@ -244,10 +257,16 @@ async def build_executor(
         ToolBindingMiddleware(llm_model, tools, private_tools, extra_llm_params),
         DynamicPromptMiddleware(agent, agent_data),
         EmptyContentSafetyMiddleware(),
+        MediaBlockSanitizerMiddleware(),
         StepTrackingMiddleware(),
         ToolRetryMiddleware(retry_on=_should_retry_tool_failure),
         ModelRetryMiddleware(),
     ]
+
+    # Anthropic prompt caching: 5m ephemeral cache slashes input-token cost on
+    # long system prompts + repeated history. No-op for non-Anthropic providers.
+    if model_provider == LLMProvider.ANTHROPIC_COMPATIBLE:
+        middleware.append(AnthropicPromptCachingMiddleware())
 
     if agent.enable_todo:
         middleware.append(TodoListMiddleware())
@@ -258,7 +277,7 @@ async def build_executor(
     # "web_search"}) — it never filters them, so they shouldn't push a
     # borderline agent into the selector path.
     #
-    # SystemSkill instances are pinned via `always_include` so core
+    # SystemTool instances are pinned via `always_include` so core
     # capabilities (time, memory, posts, activities, sub-agent calls) stay
     # reachable even when the selector picks a small subset.
     selectable_tool_count = sum(1 for t in private_tools if isinstance(t, BaseTool))
@@ -267,7 +286,7 @@ async def build_executor(
         if selector_model_name:
             selector_llm = await create_llm_model(model_name=selector_model_name)
             selector_model = await selector_llm.create_instance()
-            always_include = [t.name for t in private_tools if isinstance(t, SystemSkill)]
+            always_include = [t.name for t in private_tools if isinstance(t, SystemTool)]
             middleware.append(
                 SafeLLMToolSelectorMiddleware(
                     model=selector_model,

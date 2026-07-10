@@ -26,9 +26,6 @@ function formatSchedule(task: AutonomousTask): string {
       return task.cron;
     }
   }
-  if (task.minutes) {
-    return `Every ${task.minutes} minutes`;
-  }
   return "Not scheduled";
 }
 

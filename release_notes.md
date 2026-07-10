@@ -1,7 +1,5 @@
-# Release v0.17.60
+# Release v2.6.3
 
-## Bug Fixes
+## Improvements
 
-- Fixed a long-standing issue where images sent through WeChat came through as unreadable garbage and the AI refused to process them. Inbound images now decrypt correctly, so users can share photos with their agents and get a real response.
-
-**Full Changelog**: https://github.com/crestalnetwork/intentkit/compare/v0.17.59...v0.17.60
+- Observability traces (Langfuse) now record a more accurate per-request cost: when the provider reports the actual charge (e.g. OpenRouter) it is used directly, otherwise the cost is computed from the model catalog — and cached input tokens are now priced at their discounted rate instead of being undercounted. No user-facing changes.

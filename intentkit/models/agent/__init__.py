@@ -1,25 +1,19 @@
 from ..agent_data import AgentData
 from .agent import Agent
-from .autonomous import (
-    AgentAutonomous,
-    AgentAutonomousStatus,
-    AgentAutonomousTriggerType,
-    XianDexPriceChangeTrigger,
-    XianEventTrigger,
-)
 from .core import AgentCore, AgentVisibility
 from .db import AgentTable, AgentUserInputColumns
-from .public_info import AgentExample, AgentPublicInfo
+from .public_info import AgentExample, AgentPublicInfo, AgentPublishInput
 from .response import AgentResponse
+from .tags import AGENT_TAG_CATEGORIES, AgentTag
 from .user_input import AgentCreate, AgentUpdate, AgentUserInput
 
 __all__ = [
-    "AgentAutonomous",
-    "AgentAutonomousStatus",
-    "AgentAutonomousTriggerType",
+    "AGENT_TAG_CATEGORIES",
     "Agent",
     "AgentCore",
     "AgentPublicInfo",
+    "AgentPublishInput",
+    "AgentTag",
     "AgentVisibility",
     "AgentTable",
     "AgentUserInputColumns",
@@ -29,6 +23,4 @@ __all__ = [
     "AgentUpdate",
     "AgentUserInput",
     "AgentData",
-    "XianDexPriceChangeTrigger",
-    "XianEventTrigger",
 ]

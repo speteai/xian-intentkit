@@ -11,8 +11,10 @@ from intentkit.models.agent.db import AgentTable
 from intentkit.models.agent_data import AgentData
 from intentkit.utils.error import IntentKitAPIError
 
+from .info import invalidate_agent_info
 from .notifications import send_agent_notification
 from .queries import get_agent, get_agent_by_id_or_slug
+from .tool_registry import sanitize_tools, validate_tools
 from .wallet import process_agent_wallet
 
 logger = logging.getLogger(__name__)
@@ -23,12 +25,12 @@ def _is_xian_agent_data(agent_data: dict) -> bool:
     if agent_data.get("wallet_provider") == "xian":
         return True
 
-    skills = agent_data.get("skills")
-    if not isinstance(skills, dict):
+    tools = agent_data.get("tools")
+    if not isinstance(tools, dict):
         return False
 
-    xian_skill = skills.get("xian")
-    return isinstance(xian_skill, dict) and xian_skill.get("enabled") is True
+    xian_toolset = tools.get("xian")
+    return isinstance(xian_toolset, dict) and xian_toolset.get("enabled") is True
 
 
 def _apply_xian_agent_logo_default(agent_data: dict) -> None:
@@ -99,10 +101,6 @@ async def override_agent(
     if owner and owner != existing_agent.owner:
         raise IntentKitAPIError(403, "Forbidden", "forbidden")
 
-    # Validate autonomous schedule settings if present
-    if "autonomous" in agent.model_dump(exclude_unset=True):
-        agent.validate_autonomous_schedule()
-
     # Validate sub-agents if present
     if agent.sub_agents:
         await _validate_sub_agents(agent.sub_agents)
@@ -126,14 +124,8 @@ async def override_agent(
 
         # update
         update_data = agent.model_dump()
-        if "autonomous" in update_data:
-            update_data["autonomous"] = agent.normalize_autonomous_statuses(
-                update_data["autonomous"]
-            )
-        if "skills" in update_data and update_data["skills"]:
-            from intentkit.core.manager.service import sanitize_skills
-
-            update_data["skills"] = sanitize_skills(update_data["skills"])
+        if "tools" in update_data and update_data["tools"]:
+            update_data["tools"] = sanitize_tools(update_data["tools"])
         _apply_xian_agent_logo_default(update_data)
         for key, value in update_data.items():
             setattr(db_agent, key, value)
@@ -144,6 +136,7 @@ async def override_agent(
         await db.refresh(db_agent)
         latest_agent = Agent.model_validate(db_agent)
 
+    await invalidate_agent_info(agent_id)
     agent_data = await process_agent_wallet(
         latest_agent,
         existing_agent.wallet_provider,
@@ -186,10 +179,6 @@ async def patch_agent(
     if owner and owner != existing_agent.owner:
         raise IntentKitAPIError(403, "Forbidden", "forbidden")
 
-    # Validate autonomous schedule settings if present
-    if "autonomous" in agent.model_dump(exclude_unset=True):
-        agent.validate_autonomous_schedule()
-
     # Validate sub-agents if present in update
     update_fields = agent.model_dump(exclude_unset=True)
     if "sub_agents" in update_fields and update_fields["sub_agents"]:
@@ -219,18 +208,12 @@ async def patch_agent(
 
         # update
         update_data = update_fields
-        if "autonomous" in update_data:
-            update_data["autonomous"] = agent.normalize_autonomous_statuses(
-                update_data["autonomous"]
-            )
-        if "skills" in update_data and update_data["skills"]:
-            from intentkit.core.manager.service import sanitize_skills
-
-            update_data["skills"] = sanitize_skills(update_data["skills"])
+        if "tools" in update_data and update_data["tools"]:
+            update_data["tools"] = sanitize_tools(update_data["tools"])
         if "picture" not in update_data and not db_agent.picture:
             candidate_data = {
                 "wallet_provider": update_data.get("wallet_provider", db_agent.wallet_provider),
-                "skills": update_data.get("skills", db_agent.skills),
+                "tools": update_data.get("tools", db_agent.tools),
                 "picture": None,
             }
             _apply_xian_agent_logo_default(candidate_data)
@@ -244,6 +227,7 @@ async def patch_agent(
         await db.refresh(db_agent)
         latest_agent = Agent.model_validate(db_agent)
 
+    await invalidate_agent_info(agent_id)
     agent_data = await process_agent_wallet(
         latest_agent,
         existing_agent.wallet_provider,
@@ -286,19 +270,13 @@ async def create_agent(agent: AgentCreate) -> tuple[Agent, AgentData]:
                     message="Agent with this upstream ID already exists",
                 )
 
-    # Validate autonomous schedule settings if present
-    if agent.autonomous:
-        agent.validate_autonomous_schedule()
-
     # Validate sub-agents if present
     if agent.sub_agents:
         await _validate_sub_agents(agent.sub_agents)
 
-    # Validate skills configuration
-    if agent.skills:
-        from intentkit.core.manager.service import validate_skills
-
-        validate_skills(agent.skills)
+    # Validate tools configuration
+    if agent.tools:
+        validate_tools(agent.tools)
 
     async with get_session() as db:
         try:
@@ -307,10 +285,6 @@ async def create_agent(agent: AgentCreate) -> tuple[Agent, AgentData]:
                 await _validate_slug_unique(agent.slug, None, db)
 
             create_data = agent.model_dump()
-            if "autonomous" in create_data:
-                create_data["autonomous"] = agent.normalize_autonomous_statuses(
-                    create_data["autonomous"]
-                )
             _apply_xian_agent_logo_default(create_data)
             db_agent = AgentTable(**create_data)
             db_agent.version = agent.hash()
@@ -327,6 +301,8 @@ async def create_agent(agent: AgentCreate) -> tuple[Agent, AgentData]:
                 message=f"Agent with ID '{agent.id}' already exists",
             )
 
+    # A lookup before creation may have negative-cached this id.
+    await invalidate_agent_info(latest_agent.id)
     agent_data = await process_agent_wallet(latest_agent)
     send_agent_notification(latest_agent, agent_data, "Agent Deployed")
 
@@ -385,6 +361,7 @@ async def backfill_agent_avatar(agent_id: str) -> None:
                 .values(picture=avatar_path)
             )
             await db.commit()
+        await invalidate_agent_info(agent_id)
     except Exception as e:
         logger.warning("Agent avatar backfill write failed for %s: %s", agent_id, e)
 

@@ -12,9 +12,9 @@ from intentkit.core.xian_event_triggers import (
     event_matches_trigger,
     iter_contract_events_from_tx_event,
 )
-from intentkit.models.agent.autonomous import (
-    AgentAutonomous,
-    AgentAutonomousTriggerType,
+from intentkit.models.autonomous import (
+    AutonomousTaskTable,
+    AutonomousTaskTriggerType,
     XianDexPriceChangeTrigger,
     XianEventTrigger,
 )
@@ -55,6 +55,20 @@ class FakeClient:
         return []
 
 
+class FakeSession:
+    def __init__(self, agent):
+        self.agent = agent
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return None
+
+    async def get(self, *_):
+        return self.agent
+
+
 def _indexed_event(
     *,
     event_id: int,
@@ -76,10 +90,10 @@ def _indexed_event(
 
 def _task(*, cooldown_seconds: int = 0, filters: dict[str, str] | None = None):
     return XianEventTask(
-        runtime_id="agent-1-task-1",
-        agent_id="agent-1",
-        agent_owner="owner-1",
-        agent_name="Agent One",
+        runtime_id="team-1-task-1",
+        team_id="team-1",
+        owner_user_id="owner-1",
+        target_agent_id="agent-1",
         network_id="xian-localnet",
         task_id="task-1",
         prompt="Act on the event",
@@ -93,26 +107,24 @@ def _task(*, cooldown_seconds: int = 0, filters: dict[str, str] | None = None):
     )
 
 
-def _agent_with_task(*, enabled: bool = True):
-    return SimpleNamespace(
-        id="agent-1",
-        owner="owner-1",
-        name="Agent One",
-        network_id="xian-localnet",
-        autonomous=[
-            AgentAutonomous(
-                id="task-1",
-                prompt="Act on the event",
-                enabled=enabled,
-                has_memory=False,
-                trigger_type=AgentAutonomousTriggerType.XIAN_EVENT,
-                xian_event=XianEventTrigger(
-                    contract="currency",
-                    event="Transfer",
-                    filters={"to": "alice"},
-                ),
-            )
-        ],
+def _task_row(*, enabled: bool = True) -> AutonomousTaskTable:
+    return AutonomousTaskTable(
+        id="task-1",
+        team_id="team-1",
+        target_agent_id="agent-1",
+        created_by="owner-1",
+        name=None,
+        description=None,
+        cron=None,
+        trigger_type=AutonomousTaskTriggerType.XIAN_EVENT.value,
+        xian_event={
+            "contract": "currency",
+            "event": "Transfer",
+            "filters": {"to": "alice"},
+        },
+        prompt="Act on the event",
+        enabled=enabled,
+        has_memory=False,
     )
 
 
@@ -151,16 +163,24 @@ async def test_refresh_rebuilds_active_tasks_and_drops_disabled_tasks(monkeypatc
 
     monkeypatch.setattr(service, "_seed_cursor", fake_seed_cursor)
     monkeypatch.setattr(service, "_sync_network_listeners", sync_listeners)
+    monkeypatch.setattr(
+        "intentkit.core.xian_event_triggers.get_session",
+        lambda: FakeSession(SimpleNamespace(network_id="xian-localnet", archived_at=None)),
+    )
+    monkeypatch.setattr(
+        "intentkit.core.xian_event_triggers.Team.get_owner",
+        AsyncMock(return_value="owner-1"),
+    )
 
-    await service.refresh([_agent_with_task()])
-    await service.refresh([_agent_with_task()])
+    await service.refresh([_task_row()])
+    await service.refresh([_task_row()])
 
-    assert list(service._tasks) == ["agent-1-task-1"]
-    assert service._tasks_by_source[("xian-localnet", "currency", "Transfer")] == {"agent-1-task-1"}
-    assert seeded == ["agent-1-task-1"]
+    assert list(service._tasks) == ["team-1-task-1"]
+    assert service._tasks_by_source[("xian-localnet", "currency", "Transfer")] == {"team-1-task-1"}
+    assert seeded == ["team-1-task-1"]
     assert sync_listeners.await_count == 2
 
-    await service.refresh([_agent_with_task(enabled=False)])
+    await service.refresh([_task_row(enabled=False)])
 
     assert service._tasks == {}
     assert service._tasks_by_source == {}
@@ -172,10 +192,10 @@ async def test_handle_ws_message_requests_sync_for_custom_event(monkeypatch):
     redis = FakeRedis()
     service = XianEventTriggerService(redis, batch_limit=10, poll_interval_seconds=1.0)
     task = XianEventTask(
-        runtime_id="agent-1-task-custom",
-        agent_id="agent-1",
-        agent_owner="owner-1",
-        agent_name="Agent One",
+        runtime_id="team-1-task-custom",
+        team_id="team-1",
+        owner_user_id="owner-1",
+        target_agent_id="agent-1",
         network_id="xian-localnet",
         task_id="task-custom",
         prompt="Act on custom payments",
@@ -315,10 +335,10 @@ async def test_process_custom_event_dispatches_without_dex_metrics(monkeypatch):
     redis = FakeRedis()
     service = XianEventTriggerService(redis, batch_limit=10, poll_interval_seconds=1.0)
     task = XianEventTask(
-        runtime_id="agent-1-task-custom",
-        agent_id="agent-1",
-        agent_owner="owner-1",
-        agent_name="Agent One",
+        runtime_id="team-1-task-custom",
+        team_id="team-1",
+        owner_user_id="owner-1",
+        target_agent_id="agent-1",
         network_id="xian-localnet",
         task_id="task-custom",
         prompt="Act on custom payments",
@@ -391,10 +411,10 @@ async def test_dex_price_trigger_seeds_baseline_then_dispatches_matching_move(
     redis = FakeRedis()
     service = XianEventTriggerService(redis, batch_limit=10, poll_interval_seconds=1.0)
     task = XianEventTask(
-        runtime_id="agent-1-task-dex",
-        agent_id="agent-1",
-        agent_owner="owner-1",
-        agent_name="Agent One",
+        runtime_id="team-1-task-dex",
+        team_id="team-1",
+        owner_user_id="owner-1",
+        target_agent_id="agent-1",
         network_id="xian-localnet",
         task_id="task-dex",
         prompt="Trade on big moves",
@@ -451,10 +471,10 @@ async def test_seed_cursor_primes_dex_baseline(monkeypatch):
     redis = FakeRedis()
     service = XianEventTriggerService(redis, batch_limit=10, poll_interval_seconds=1.0)
     task = XianEventTask(
-        runtime_id="agent-1-task-seed",
-        agent_id="agent-1",
-        agent_owner="owner-1",
-        agent_name="Agent One",
+        runtime_id="team-1-task-seed",
+        team_id="team-1",
+        owner_user_id="owner-1",
+        target_agent_id="agent-1",
         network_id="xian-localnet",
         task_id="task-seed",
         prompt="Trade on big moves",
@@ -493,10 +513,10 @@ async def test_seed_cursor_primes_dex_baseline_from_fixed_payload(monkeypatch):
     redis = FakeRedis()
     service = XianEventTriggerService(redis, batch_limit=10, poll_interval_seconds=1.0)
     task = XianEventTask(
-        runtime_id="agent-1-task-fixed",
-        agent_id="agent-1",
-        agent_owner="owner-1",
-        agent_name="Agent One",
+        runtime_id="team-1-task-fixed",
+        team_id="team-1",
+        owner_user_id="owner-1",
+        target_agent_id="agent-1",
         network_id="xian-localnet",
         task_id="task-fixed",
         prompt="Trade on big moves",

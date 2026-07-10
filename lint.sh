@@ -13,6 +13,19 @@ else
     uv run ruff check --fix
 fi
 
+echo "Running type checker..."
+# Pre-existing diagnostics are frozen in .basedpyright/baseline.json;
+# only new issues fail. After fixing baselined ones, the baseline
+# auto-shrinks; regenerate intentionally with: basedpyright --writebaseline
+uv run basedpyright
+
+echo "Checking architecture layer contract..."
+# Layer order is defined in [tool.importlinter] in pyproject.toml
+uv run lint-imports
+
+echo "Checking dependency declarations..."
+uv run deptry .
+
 echo "Validating JSON schema files..."
 
 # Function to validate a JSON schema file using Python
@@ -36,12 +49,12 @@ if ! validate_schema "intentkit/models/agent/schema.json"; then
     exit 1
 fi
 
-# Validate all schema.json files in skills subdirectories
-echo "Validating schema.json files in skills subdirectories..."
+# Validate all schema.json files in tools subdirectories
+echo "Validating schema.json files in tools subdirectories..."
 find_exit_code=0
 
 # Find all schema.json files and store them in a temporary file
-find intentkit/skills -name "schema.json" > /tmp/schema_files.txt
+find intentkit/tools -name "schema.json" > /tmp/schema_files.txt
 
 # Read each line from the temporary file
 while IFS= read -r schema_file; do

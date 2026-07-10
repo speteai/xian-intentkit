@@ -11,6 +11,7 @@ import random
 import httpx
 from epyxid import XID
 
+from intentkit.config.config import config
 from intentkit.core.team.channel import get_push_channel
 from intentkit.models.chat import AuthorType
 from intentkit.models.team_channel import (
@@ -27,6 +28,27 @@ logger = logging.getLogger(__name__)
 _ILINK_MESSAGE_TYPE_BOT = 2
 _ILINK_MESSAGE_STATE_FINISH = 2
 _ILINK_ITEM_TYPE_TEXT = 1
+
+# iLink returns ret=-2 when the session window is closed (the user hasn't
+# messaged recently), so the bot has no permission to push. Expected condition,
+# not an error worth alerting on.
+_ILINK_RET_WINDOW_CLOSED = -2
+
+
+class WechatPushWindowClosedError(RuntimeError):
+    """Push rejected because the WeChat session window is closed (ret=-2)."""
+
+
+def _rewrite_for_wechat(text: str) -> str:
+    """Swap APP_BASE_URL for WECHAT_BASE_URL in WeChat-bound text."""
+    if config.wechat_base_url:
+        # Normalize trailing slashes on both sides so a misconfigured env var
+        # like "https://cdn.example.com/" doesn't produce "...com//share/..."
+        return text.replace(
+            config.app_base_url.rstrip("/"),
+            config.wechat_base_url.rstrip("/"),
+        )
+    return text
 
 
 async def _send_telegram(token: str, chat_id: str, text: str) -> None:
@@ -82,10 +104,13 @@ async def _send_wechat(
         logger.debug("iLink sendmessage response: %s", data)
         # iLink only includes `ret` on failure; a missing or zero ret means success
         # (matches the Go integration, which relies on int's zero-value default).
-        if data.get("ret", 0) != 0:
-            raise RuntimeError(
-                f"iLink API error: ret={data.get('ret')} errmsg={data.get('errmsg')}"
+        ret = data.get("ret", 0)
+        if ret == _ILINK_RET_WINDOW_CLOSED:
+            raise WechatPushWindowClosedError(
+                f"iLink push rejected: session window closed (ret={ret})"
             )
+        if ret != 0:
+            raise RuntimeError(f"iLink API error: ret={ret} errmsg={data.get('errmsg')}")
 
 
 async def push_to_team(team_id: str, text: str) -> bool:
@@ -144,7 +169,7 @@ async def push_to_team(team_id: str, text: str) -> bool:
                 wx_config.ilink_bot_id,
                 raw_chat_id,
                 wx_data.context_token,
-                text,
+                _rewrite_for_wechat(text),
             )
         else:
             logger.warning("Unknown channel type %s for team %s", channel_type, team_id)
@@ -173,6 +198,12 @@ async def push_to_team(team_id: str, text: str) -> bool:
         logger.info("Pushed message to team %s via %s", team_id, channel_type)
         return True
 
+    except WechatPushWindowClosedError:
+        logger.info(
+            "Skipped push to team %s: WeChat session window closed (user inactive)",
+            team_id,
+        )
+        return False
     except Exception:
         logger.exception("Failed to push message to team %s", team_id)
         return False

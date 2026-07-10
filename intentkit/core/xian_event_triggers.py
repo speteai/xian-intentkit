@@ -17,13 +17,19 @@ from xian_py.models import IndexedEvent
 from xian_py.projectors import merged_event_payload
 
 from intentkit.config.config import config
+from intentkit.config.db import get_session
 from intentkit.core.autonomous import update_autonomous_task_status
-from intentkit.models.agent import Agent, AgentAutonomousStatus
-from intentkit.models.agent.autonomous import (
-    AgentAutonomousTriggerType,
+from intentkit.models.agent.db import AgentTable
+from intentkit.models.autonomous import (
+    AutonomousExecutionTrigger,
+    AutonomousTask,
+    AutonomousTaskStatus,
+    AutonomousTaskTable,
+    AutonomousTaskTriggerType,
     XianDexPriceChangeTrigger,
     XianEventTrigger,
 )
+from intentkit.models.team import Team
 from intentkit.wallets.xian_networks import get_xian_network_config, is_xian_network
 
 from app.entrypoints.autonomous import run_autonomous_task
@@ -48,9 +54,9 @@ _DEX_BASELINE_PREFIX = "intentkit:xian_event_trigger:dex_baseline:"
 @dataclass(frozen=True)
 class XianEventTask:
     runtime_id: str
-    agent_id: str
-    agent_owner: str
-    agent_name: str | None
+    team_id: str
+    owner_user_id: str
+    target_agent_id: str
     network_id: str
     task_id: str
     prompt: str
@@ -270,40 +276,53 @@ class XianEventTriggerService:
             await self._session.close()
         self._session = None
 
-    async def refresh(self, agents: list[Agent]) -> None:
+    async def refresh(self, task_rows: list[AutonomousTaskTable]) -> None:
         if not config.xian_event_trigger_enabled:
             return
 
         refreshed_tasks: dict[str, XianEventTask] = {}
         refreshed_sources: dict[tuple[str, str, str], set[str]] = defaultdict(set)
 
-        for agent in agents:
-            if not agent.autonomous:
-                continue
-            if not is_xian_network(agent.network_id):
-                continue
-
-            for autonomous in agent.autonomous:
+        async with get_session() as db:
+            for row in task_rows:
+                task_model = AutonomousTask.model_validate(row)
                 if (
-                    not autonomous.enabled
-                    or autonomous.trigger_type != AgentAutonomousTriggerType.XIAN_EVENT
-                    or autonomous.xian_event is None
+                    not task_model.enabled
+                    or task_model.trigger_type != AutonomousTaskTriggerType.XIAN_EVENT
+                    or task_model.xian_event is None
+                    or not task_model.target_agent_id
                 ):
                     continue
 
+                target_agent = await db.get(AgentTable, task_model.target_agent_id)
+                if target_agent is None or target_agent.archived_at is not None:
+                    continue
+                if not is_xian_network(target_agent.network_id):
+                    continue
+
+                owner = await Team.get_owner(task_model.team_id)
+                if not owner:
+                    continue
+
                 task = XianEventTask(
-                    runtime_id=f"{agent.id}-{autonomous.id}",
-                    agent_id=agent.id,
-                    agent_owner=agent.owner or "system",
-                    agent_name=agent.name,
-                    network_id=str(agent.network_id),
-                    task_id=autonomous.id,
-                    prompt=autonomous.prompt,
-                    has_memory=bool(autonomous.has_memory),
-                    trigger=autonomous.xian_event,
+                    runtime_id=f"{task_model.team_id}-{task_model.id}",
+                    team_id=task_model.team_id,
+                    owner_user_id=owner,
+                    target_agent_id=task_model.target_agent_id,
+                    network_id=str(target_agent.network_id),
+                    task_id=task_model.id,
+                    prompt=task_model.prompt,
+                    has_memory=bool(task_model.has_memory),
+                    trigger=task_model.xian_event,
                 )
                 refreshed_tasks[task.runtime_id] = task
                 refreshed_sources[task.source_key].add(task.runtime_id)
+
+        if not refreshed_tasks:
+            self._tasks = {}
+            self._tasks_by_source = defaultdict(set)
+            await self._sync_network_listeners()
+            return
 
         new_task_ids = set(refreshed_tasks) - set(self._tasks)
         self._tasks = refreshed_tasks
@@ -488,15 +507,15 @@ class XianEventTriggerService:
             return
 
         await update_autonomous_task_status(
-            task.agent_id,
+            task.team_id,
             task.task_id,
-            AgentAutonomousStatus.RUNNING,
+            AutonomousTaskStatus.RUNNING,
             None,
         )
         try:
             await run_autonomous_task(
-                task.agent_id,
-                task.agent_owner,
+                task.team_id,
+                task.owner_user_id,
                 task.task_id,
                 build_xian_event_prompt(
                     task,
@@ -504,12 +523,14 @@ class XianEventTriggerService:
                     trigger_metrics=trigger_metrics,
                 ),
                 task.has_memory,
+                task.target_agent_id,
+                AutonomousExecutionTrigger.XIAN_EVENT,
             )
             await self.redis.set(task.last_run_key, str(time.time()))
             await update_autonomous_task_status(
-                task.agent_id,
+                task.team_id,
                 task.task_id,
-                AgentAutonomousStatus.WAITING,
+                AutonomousTaskStatus.WAITING,
                 None,
             )
         except Exception:
@@ -518,9 +539,9 @@ class XianEventTriggerService:
                 task.runtime_id,
             )
             await update_autonomous_task_status(
-                task.agent_id,
+                task.team_id,
                 task.task_id,
-                AgentAutonomousStatus.ERROR,
+                AutonomousTaskStatus.ERROR,
                 None,
             )
 

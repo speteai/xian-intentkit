@@ -4,6 +4,6 @@ import dynamic from "next/dynamic";
 
 const ClientPage = dynamic(() => import("./ClientPage"), { ssr: false });
 
-export default function AgentTasksWrapper() {
+export default function Wrapper() {
   return <ClientPage />;
 }

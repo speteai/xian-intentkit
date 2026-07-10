@@ -7,7 +7,9 @@ on:
 jobs:
   publish-package:
     runs-on: ubuntu-latest
-    if: ${{ github.event_name == 'release' && github.event.action == 'released' }}
+    # Only publish to PyPI from the public upstream repo; the private fork's
+    # test releases are skipped (shown grey, not failed).
+    if: ${{ github.event_name == 'release' && github.repository == 'crestalnetwork/intentkit' }}
     permissions:
       contents: read
       id-token: write
@@ -18,7 +20,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.14"
+          python-version: "3.13"
 
       - name: Install uv
         uses: astral-sh/setup-uv@v4
@@ -28,7 +30,7 @@ jobs:
         run: |
           VERSION=${{ github.event.release.tag_name }}
           VERSION_NO_V=${VERSION#v}
-          echo "version=${VERSION_NO_V}" >> "${GITHUB_OUTPUT}"
+          echo "version=${VERSION_NO_V}" >> $GITHUB_OUTPUT
 
       - name: Update version in pyproject.toml
         run: |
@@ -49,9 +51,6 @@ jobs:
 
   docker:
     runs-on: ubuntu-latest
-    env:
-      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
     permissions:
       contents: read
       packages: write
@@ -59,11 +58,6 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-
-      - name: Check out Xian workspace dependencies
-        run: |
-          git clone --depth 1 https://github.com/xian-technology/xian-py.git ../xian-py
-          git clone --depth 1 https://github.com/xian-technology/xian-contracting.git ../xian-contracting
 
       - name: Docker meta
         id: meta
@@ -96,9 +90,6 @@ jobs:
         with:
           build-args: |
             RELEASE=${{ github.event.release.tag_name || 'latest'}}
-          build-contexts: |
-            xian_py=../xian-py
-            xian_contracting=../xian-contracting
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -187,7 +178,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=intentkit-wechat
 
       - name: Build Success Notification
-        if: ${{ success() && env.TELEGRAM_BOT_TOKEN != '' && env.TELEGRAM_CHAT_ID != '' }}
+        if: ${{ success() }}
         uses: appleboy/telegram-action@master
         with:
           to: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -200,10 +191,9 @@ jobs:
             *Status:* Completed
             *Branch:* `${{ github.ref }}`
             *Author:* ${{ github.actor }}
-            *Image:* [GHCR](${{ github.server_url }}/${{ github.repository }}/pkgs/container/xian-intentkit)
 
       - name: Build Failure Notification
-        if: ${{ failure() && env.TELEGRAM_BOT_TOKEN != '' && env.TELEGRAM_CHAT_ID != '' }}
+        if: ${{ failure() }}
         uses: appleboy/telegram-action@master
         with:
           to: ${{ secrets.TELEGRAM_CHAT_ID }}

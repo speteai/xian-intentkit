@@ -103,6 +103,8 @@ class Config:
         # App (frontend) base URL
         self.app_base_url: str = self.load("APP_BASE_URL", "http://localhost:3000")
         self.xian_agent_logo_url: str | None = self.load("XIAN_AGENT_LOGO_URL")
+        # Optional CDN domain substituted for app_base_url in WeChat-bound links.
+        self.wechat_base_url: str | None = self.load("WECHAT_BASE_URL")
         # CDP SDK Configuration
         self.cdp_api_key_id: str | None = self.load("CDP_API_KEY_ID")
         self.cdp_api_key_secret: str | None = self.load("CDP_API_KEY_SECRET")
@@ -129,7 +131,6 @@ class Config:
         self.master_wallet_private_key: str | None = self.load("MASTER_WALLET_PRIVATE_KEY")
         # LLM providers
         self.openai_api_key: str | None = self.load("OPENAI_API_KEY")
-        self.anthropic_api_key: str | None = self.load("ANTHROPIC_API_KEY")
         self.google_api_key: str | None = self.load("GOOGLE_API_KEY")
         self.google_genai_use_vertexai: bool = (
             self.load("GOOGLE_GENAI_USE_VERTEXAI", "false") == "true"
@@ -137,7 +138,8 @@ class Config:
         self.google_cloud_project: str | None = self.load("GOOGLE_CLOUD_PROJECT")
         self.deepseek_api_key: str | None = self.load("DEEPSEEK_API_KEY")
         self.xai_api_key: str | None = self.load("XAI_API_KEY")
-        self.minimax_api_key: str | None = self.load("MINIMAX_API_KEY")
+        self.minimax_plan_api_key: str | None = self.load("MINIMAX_PLAN_API_KEY")
+        self.mimo_plan_api_key: str | None = self.load("MIMO_PLAN_API_KEY")
         self.openrouter_api_key: str | None = self.load("OPENROUTER_API_KEY")
         # OpenAI Compatible provider
         self.openai_compatible_api_key: str | None = self.load("OPENAI_COMPATIBLE_API_KEY")
@@ -179,7 +181,7 @@ class Config:
         # Telegram Alert
         self.tg_alert_bot_token: str | None = self.load("TG_ALERT_BOT_TOKEN")
         self.tg_alert_chat_id: str | None = self.load("TG_ALERT_CHAT_ID")
-        # Skills - Platform Hosted Keys
+        # Tools - Platform Hosted Keys
         self.allora_api_key: str | None = self.load("ALLORA_API_KEY")
         self.carv_api_key: str | None = self.load("CARV_API_KEY")
         self.elfa_api_key: str | None = self.load("ELFA_API_KEY")
@@ -188,6 +190,7 @@ class Config:
         self.dapplooker_api_key: str | None = self.load("DAPPLOOKER_API_KEY")
         self.moralis_api_key: str | None = self.load("MORALIS_API_KEY")
         self.tavily_api_key: str | None = self.load("TAVILY_API_KEY")
+        self.jina_api_key: str | None = self.load("JINA_API_KEY")
         self.cookiefun_api_key: str | None = self.load("COOKIEFUN_API_KEY")
         self.firecrawl_api_key: str | None = self.load("FIRECRAWL_API_KEY")
         self.cryptopanic_api_key: str | None = self.load("CRYPTOPANIC_API_KEY")
@@ -203,6 +206,28 @@ class Config:
         self.cloudflare_api_token: str | None = self.load("CLOUDFLARE_API_TOKEN")
         # Z.AI Plan API
         self.zai_plan_api_key: str | None = self.load("ZAI_PLAN_API_KEY")
+        # Tracing backends (LangSmith / Langfuse). Only one runs at a time:
+        # Langfuse takes precedence when its keys are present and LangSmith is
+        # disabled, so a deployment can A/B the two by swapping env vars.
+        # Values load through config first (env or AWS secrets, quotes stripped).
+        self.langfuse_public_key: str | None = self.load("LANGFUSE_PUBLIC_KEY")
+        self.langfuse_secret_key: str | None = self.load("LANGFUSE_SECRET_KEY")
+        # LANGFUSE_BASE_URL is the canonical name in the SDK; LANGFUSE_HOST is
+        # its legacy alias, kept as a fallback. Optional — defaults to cloud.
+        self.langfuse_base_url: str | None = self.load("LANGFUSE_BASE_URL") or self.load(
+            "LANGFUSE_HOST"
+        )
+        self.langfuse_tracing: bool = bool(self.langfuse_public_key and self.langfuse_secret_key)
+        # LangSmith reads its settings from env vars directly; load them and
+        # write the sanitized values back for the SDK. Langfuse wins when both
+        # are configured, so LangSmith is forced off in that case.
+        self.langsmith_api_key: str | None = self.load("LANGSMITH_API_KEY")
+        self.langsmith_project: str = self.load("LANGSMITH_PROJECT", "intentkit")
+        self.langsmith_endpoint: str | None = self.load("LANGSMITH_ENDPOINT")
+        self.langsmith_tracing: bool = (
+            self.load("LANGSMITH_TRACING", "false") == "true" and not self.langfuse_tracing
+        )
+        self._export_langsmith_env()
         # Sentry
         self.sentry_dsn: str | None = self.load("SENTRY_DSN")
         self.sentry_sample_rate: float = self.load_float("SENTRY_SAMPLE_RATE", 0.1)
@@ -259,6 +284,61 @@ class Config:
             env=self.env,
             release=self.release,
         )
+        # Attach Langfuse last, so its startup log uses the configured logging.
+        self._setup_langfuse()
+
+    def _setup_langfuse(self) -> None:
+        """Attach Langfuse to every LangChain run when its keys are configured.
+
+        Unlike LangSmith (env-var driven), Langfuse needs a callback handler;
+        ``intentkit.config.tracing`` registers it through LangChain's global
+        configure hook. Langfuse and LangSmith are mutually exclusive — see the
+        tracing-backend block in ``__init__``.
+        """
+        if not self.langfuse_tracing:
+            return
+        if not (self.langfuse_public_key and self.langfuse_secret_key):
+            return
+        from intentkit.config.tracing import setup_langfuse
+
+        _ = setup_langfuse(
+            public_key=self.langfuse_public_key,
+            secret_key=self.langfuse_secret_key,
+            base_url=self.langfuse_base_url,
+            environment=self.env,
+            release=self.release,
+        )
+
+    def _export_langsmith_env(self) -> None:
+        """Write sanitized LangSmith settings back to the env vars the SDK reads.
+
+        Every tracing-flag spelling the SDK accepts is pinned, so a stray
+        LANGCHAIN_* variable in the deployment cannot override the config
+        value (LANGSMITH_TRACING_V2 has the highest precedence in the SDK).
+        """
+        api_key = self.langsmith_api_key
+        enabled = self.langsmith_tracing and api_key is not None
+        for var in (
+            "LANGSMITH_TRACING",
+            "LANGSMITH_TRACING_V2",
+            "LANGCHAIN_TRACING",
+            "LANGCHAIN_TRACING_V2",
+        ):
+            os.environ[var] = "true" if enabled else "false"
+        if enabled and api_key is not None:
+            os.environ["LANGSMITH_API_KEY"] = api_key
+            os.environ["LANGSMITH_PROJECT"] = self.langsmith_project
+            if self.langsmith_endpoint:
+                os.environ["LANGSMITH_ENDPOINT"] = self.langsmith_endpoint
+        # The SDK caches env reads (lru_cache); drop any values read before
+        # this export so correctness doesn't depend on import order.
+        try:
+            from langsmith import utils as ls_utils
+
+            ls_utils.get_env_var.cache_clear()  # pyright: ignore[reportFunctionMemberAccess]
+            ls_utils.get_tracer_project.cache_clear()
+        except (ImportError, AttributeError):
+            pass
 
     @overload
     def load(self, key: str) -> str | None: ...  # noqa: F811
@@ -283,7 +363,10 @@ class Config:
 
         if value:
             value = value.replace("\\n", "\n")
-        if value and value.startswith("'") and value.endswith("'"):
+        # Strip one pair of matching surrounding quotes from either source
+        # (process env or AWS secret) — docker `environment:` blocks and
+        # pasted secret values carry quotes through literally.
+        if value and len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
             value = value[1:-1]
         return value
 

@@ -33,7 +33,7 @@ async def test_process_agent_wallet_creates_xian_wallet(monkeypatch):
         updated_at=now,
         created_at=now,
         owner="owner-1",
-        skills={},
+        tools={},
         prompt="You are a helper.",
         temperature=0.7,
         visibility=AgentVisibility.PRIVATE,

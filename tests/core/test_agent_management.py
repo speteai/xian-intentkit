@@ -48,7 +48,6 @@ def _make_agent_update(**overrides):
     dump = {
         "slug": "my-slug",
         "sub_agents": None,
-        "autonomous": None,
     }
     dump.update(overrides)
     agent.model_dump = MagicMock(return_value=dict(dump))
@@ -59,9 +58,6 @@ def _make_agent_update(**overrides):
     agent.hash = MagicMock(return_value="abc123")
     agent.slug = dump.get("slug")
     agent.sub_agents = dump.get("sub_agents")
-    agent.autonomous = dump.get("autonomous")
-    agent.validate_autonomous_schedule = MagicMock()
-    agent.normalize_autonomous_statuses = MagicMock(side_effect=lambda x: x)
     return agent
 
 
@@ -79,13 +75,13 @@ def test_apply_xian_agent_logo_default_for_xian_wallet(monkeypatch):
 
     monkeypatch.setattr(
         f"{MODULE}.config.xian_agent_logo_url",
-        "http://127.0.0.1:38080/skills/xian/xian.jpg",
+        "http://127.0.0.1:38080/tools/xian/xian.jpg",
     )
-    agent_data = {"wallet_provider": "xian", "skills": None, "picture": None}
+    agent_data = {"wallet_provider": "xian", "tools": None, "picture": None}
 
     _apply_xian_agent_logo_default(agent_data)
 
-    assert agent_data["picture"] == "http://127.0.0.1:38080/skills/xian/xian.jpg"
+    assert agent_data["picture"] == "http://127.0.0.1:38080/tools/xian/xian.jpg"
 
 
 def test_apply_xian_agent_logo_default_preserves_existing_picture(monkeypatch):
@@ -93,11 +89,11 @@ def test_apply_xian_agent_logo_default_preserves_existing_picture(monkeypatch):
 
     monkeypatch.setattr(
         f"{MODULE}.config.xian_agent_logo_url",
-        "http://127.0.0.1:38080/skills/xian/xian.jpg",
+        "http://127.0.0.1:38080/tools/xian/xian.jpg",
     )
     agent_data = {
         "wallet_provider": "xian",
-        "skills": None,
+        "tools": None,
         "picture": "https://example.com/custom.jpg",
     }
 
@@ -106,22 +102,22 @@ def test_apply_xian_agent_logo_default_preserves_existing_picture(monkeypatch):
     assert agent_data["picture"] == "https://example.com/custom.jpg"
 
 
-def test_apply_xian_agent_logo_default_for_enabled_xian_skill(monkeypatch):
+def test_apply_xian_agent_logo_default_for_enabled_xian_tool(monkeypatch):
     from intentkit.core.agent.management import _apply_xian_agent_logo_default
 
     monkeypatch.setattr(
         f"{MODULE}.config.xian_agent_logo_url",
-        "http://127.0.0.1:38080/skills/xian/xian.jpg",
+        "http://127.0.0.1:38080/tools/xian/xian.jpg",
     )
     agent_data = {
         "wallet_provider": None,
-        "skills": {"xian": {"enabled": True}},
+        "tools": {"xian": {"enabled": True}},
         "picture": None,
     }
 
     _apply_xian_agent_logo_default(agent_data)
 
-    assert agent_data["picture"] == "http://127.0.0.1:38080/skills/xian/xian.jpg"
+    assert agent_data["picture"] == "http://127.0.0.1:38080/tools/xian/xian.jpg"
 
 
 # ===========================================================================
@@ -372,7 +368,6 @@ class TestCreateAgent:
         agent_create = _make_agent_create(owner="owner-1")
         agent_create.upstream_id = None
         agent_create.sub_agents = None
-        agent_create.autonomous = None
         agent_create.slug = None
 
         with patch(f"{MODULE}.AgentTable") as mock_table:
@@ -399,7 +394,6 @@ class TestCreateAgent:
         agent_create = _make_agent_create(owner="owner-1")
         agent_create.upstream_id = None
         agent_create.sub_agents = None
-        agent_create.autonomous = None
         agent_create.slug = None
 
         with (

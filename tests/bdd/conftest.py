@@ -15,9 +15,15 @@ BDD_DIR = Path(__file__).resolve().parent
 
 
 def pytest_collection_modifyitems(items) -> None:
-    """Mark all tests in this directory as BDD tests automatically."""
+    """Mark tests located in this directory as BDD tests automatically.
+
+    This hook is session-wide: pytest passes the full collected item list
+    once this conftest is registered, so scope the marker to items under
+    ``tests/bdd`` only. Otherwise the whole suite gets marked ``bdd`` and
+    ``-m "not bdd"`` (the CI command) deselects every test.
+    """
     for item in items:
-        if Path(item.path).resolve().is_relative_to(BDD_DIR):
+        if item.path.resolve().is_relative_to(BDD_DIR):
             item.add_marker(pytest.mark.bdd)
 
 

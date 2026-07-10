@@ -21,7 +21,7 @@ function agent(overrides: Partial<Agent>): Agent {
     wallet_provider: "none",
     readonly_wallet_address: null,
     network_id: null,
-    skills: null,
+    tools: null,
     version: null,
     statistics: null,
     assets: null,

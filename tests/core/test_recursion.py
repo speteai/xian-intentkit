@@ -21,7 +21,7 @@ def mock_agent():
         updated_at=datetime.now(),
         created_at=datetime.now(),
         owner="user_1",
-        skills={},
+        tools={},
         prompt="You are a helper.",
         temperature=0.7,
         visibility=AgentVisibility.PRIVATE,
@@ -53,13 +53,15 @@ async def test_recursion_error_handling(mock_agent):
     mock_executor_instance.astream = mock_astream
 
     with (
-        patch("intentkit.core.engine.get_agent", new_callable=AsyncMock) as mock_get_agent,
-        patch("intentkit.core.engine.agent_executor", new_callable=AsyncMock) as mock_executor_func,
+        patch("intentkit.core.engine.stream.get_agent", new_callable=AsyncMock) as mock_get_agent,
+        patch(
+            "intentkit.core.engine.stream.agent_executor", new_callable=AsyncMock
+        ) as mock_executor_func,
         patch("intentkit.models.chat.ChatMessageCreate.save", new_callable=AsyncMock) as mock_save,
         patch("intentkit.models.llm.LLMModelInfo.get", new_callable=AsyncMock),
         patch("intentkit.config.db.engine", new=MagicMock()),
         patch("intentkit.config.db.AsyncSession", new=MagicMock()),
-        patch("intentkit.core.engine.config") as mock_config,
+        patch("intentkit.core.engine.stream.config") as mock_config,
         patch(
             "intentkit.models.chat.ChatMessageCreate.from_system_message",
             new_callable=AsyncMock,

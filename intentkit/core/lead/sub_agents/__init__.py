@@ -23,6 +23,7 @@ SLUG_AGENT_MANAGER = "agent-manager"
 SLUG_TASK_MANAGER = "task-manager"
 SLUG_SELF_UPDATER = "self-updater"
 SLUG_CONTENT_MANAGER = "content-manager"
+SLUG_USER_MANAGER = "user-manager"
 
 
 @dataclass
@@ -32,7 +33,7 @@ class SubAgentDefinition:
     slug: str
     description: str
     build_fn: Callable[[str], Agent]  # (team_id) -> Agent
-    skills_fn: Callable[[], Sequence[BaseTool]]  # () -> skills list
+    tools_fn: Callable[[], Sequence[BaseTool]]  # () -> tools list
 
 
 # Caches keyed by "team_id:slug"
@@ -60,12 +61,12 @@ async def get_sub_agent_executor(
 
     definition = SUB_AGENT_REGISTRY[slug]
     agent = definition.build_fn(team_id)
-    skills = definition.skills_fn()
+    tools = definition.tools_fn()
 
     executor = await build_executor(
         agent,
         AgentData.model_construct(id=agent.id),
-        skills,
+        tools,
     )
 
     _sub_executors[key] = executor
@@ -98,44 +99,50 @@ def cleanup_sub_agent_caches(expired_before: datetime) -> None:
 # Registry populated after imports to avoid circular deps
 from intentkit.core.lead.sub_agents.agent_manager import (  # noqa: E402
     build_agent_manager,
-    get_agent_manager_skills,
+    get_agent_manager_tools,
 )
 from intentkit.core.lead.sub_agents.content_manager import (  # noqa: E402
     build_content_manager,
-    get_content_manager_skills,
+    get_content_manager_tools,
 )
 from intentkit.core.lead.sub_agents.self_updater import (  # noqa: E402
     build_self_updater,
-    get_self_updater_skills,
+    get_self_updater_tools,
 )
 from intentkit.core.lead.sub_agents.task_manager import (  # noqa: E402
     build_task_manager,
-    get_task_manager_skills,
+    get_task_manager_tools,
+)
+from intentkit.core.lead.sub_agents.user_manager import (  # noqa: E402
+    build_user_manager,
+    get_user_manager_tools,
 )
 
 SUB_AGENT_REGISTRY: dict[str, SubAgentDefinition] = {
     SLUG_AGENT_MANAGER: SubAgentDefinition(
         slug=SLUG_AGENT_MANAGER,
         description=(
-            "Manages team agents: create, update, configure, list agents. "
-            "Also provides LLM model info and available skills for agent configuration."
+            "Manages team agents end-to-end: create, update, configure, and list "
+            "agents. Also exposes LLM model info and available tools for agent "
+            "configuration."
         ),
         build_fn=build_agent_manager,
-        skills_fn=get_agent_manager_skills,
+        tools_fn=get_agent_manager_tools,
     ),
     SLUG_TASK_MANAGER: SubAgentDefinition(
         slug=SLUG_TASK_MANAGER,
         description=(
-            "Manages autonomous tasks: list, add, edit, delete scheduled tasks for agents."
+            "Schedules and manages the team's autonomous (cron) tasks: list, "
+            "add, edit, and delete tasks, and choose which agent each task targets."
         ),
         build_fn=build_task_manager,
-        skills_fn=get_task_manager_skills,
+        tools_fn=get_task_manager_tools,
     ),
     SLUG_SELF_UPDATER: SubAgentDefinition(
         slug=SLUG_SELF_UPDATER,
         description=("Updates the lead agent itself: name, avatar, personality, and memory."),
         build_fn=build_self_updater,
-        skills_fn=get_self_updater_skills,
+        tools_fn=get_self_updater_tools,
     ),
     SLUG_CONTENT_MANAGER: SubAgentDefinition(
         slug=SLUG_CONTENT_MANAGER,
@@ -143,6 +150,12 @@ SUB_AGENT_REGISTRY: dict[str, SubAgentDefinition] = {
             "Reads team content: recent activities, post listings, and full post content."
         ),
         build_fn=build_content_manager,
-        skills_fn=get_content_manager_skills,
+        tools_fn=get_content_manager_tools,
+    ),
+    SLUG_USER_MANAGER: SubAgentDefinition(
+        slug=SLUG_USER_MANAGER,
+        description=("Manages the current user's profile: name, timezone, language."),
+        build_fn=build_user_manager,
+        tools_fn=get_user_manager_tools,
     ),
 }

@@ -519,6 +519,17 @@ async def deploy_live_dex(
         },
         stamps=TOKEN_DEPLOY_STAMPS,
     )
+    await send_tx_or_raise(
+        client,
+        contract=pairs_contract,
+        function="registerLpToken",
+        kwargs={
+            "tokenA": "currency",
+            "tokenB": token_contract,
+            "lpToken": lp_token_contract,
+        },
+        stamps=DEX_TX_STAMPS,
+    )
 
     await approve_or_raise(
         client,
@@ -608,7 +619,7 @@ def build_agent_payload(
         "temperature": 0,
         "wallet_provider": "xian",
         "network_id": "xian-localnet",
-        "skills": {
+        "tools": {
             "xian": {
                 "enabled": True,
                 "states": {
@@ -969,14 +980,14 @@ async def wait_for_workflow_messages(
                 continue
             raise
         messages = payload.get("data", [])
-        skill_names = {
-            call.get("name") for message in messages for call in (message.get("skill_calls") or [])
+        tool_names = {
+            call.get("name") for message in messages for call in (message.get("tool_calls") or [])
         }
         if {
             "xian_dex_trade",
             "telegram_send_message",
             "twitter_post_tweet",
-        }.issubset(skill_names):
+        }.issubset(tool_names):
             return messages
         await asyncio.sleep(2)
     raise LiveWorkflowError("Timed out waiting for the autonomous workflow messages")
@@ -990,7 +1001,7 @@ async def verify_agent_trade_on_chain(
 ) -> dict[str, Any]:
     trade_hash: str | None = None
     for message in messages:
-        for call in message.get("skill_calls") or []:
+        for call in message.get("tool_calls") or []:
             if call.get("name") != "xian_dex_trade":
                 continue
             trade_hash = _extract_trade_hash_from_text(call.get("response"))
@@ -999,12 +1010,20 @@ async def verify_agent_trade_on_chain(
         if trade_hash:
             break
     if not trade_hash:
-        raise LiveWorkflowError("Could not extract the agent trade tx hash from the skill calls")
+        raise LiveWorkflowError("Could not extract the agent trade tx hash from the tool calls")
 
-    indexed_tx = await client.get_indexed_tx(trade_hash)
+    deadline = time.monotonic() + WAIT_TIMEOUT_SECONDS
+    indexed_tx = None
+    events = []
+    while time.monotonic() < deadline:
+        indexed_tx = await client.get_indexed_tx(trade_hash)
+        if indexed_tx is not None:
+            events = await client.get_events_for_tx(trade_hash)
+            if events:
+                break
+        await asyncio.sleep(1)
     if indexed_tx is None:
         raise LiveWorkflowError(f"Agent trade tx {trade_hash} was not indexed")
-    events = await client.get_events_for_tx(trade_hash)
     event_names = {f"{event.contract}:{event.event}" for event in events}
     if f"{expected_events_contract}:Swap" not in event_names:
         raise LiveWorkflowError(f"Agent trade tx {trade_hash} did not emit the expected swap event")
@@ -1135,10 +1154,10 @@ async def run_live_trade_social_workflow(args: argparse.Namespace) -> dict[str, 
             expected_events_contract=dex.pairs_contract,
         )
 
-        skill_sequence = [
+        tool_sequence = [
             call["name"]
             for message in reversed(messages)
-            for call in (message.get("skill_calls") or [])
+            for call in (message.get("tool_calls") or [])
         ]
         return {
             "agent_id": agent_id,
@@ -1151,7 +1170,7 @@ async def run_live_trade_social_workflow(args: argparse.Namespace) -> dict[str, 
             "chat_id": chat_id,
             "trigger_tx_hash": trigger_tx_hash,
             "dex": dex.__dict__,
-            "skill_sequence": skill_sequence,
+            "tool_sequence": tool_sequence,
             "on_chain": on_chain,
         }
 

@@ -1,7 +1,7 @@
 import type {
   ChatMessage,
   ChatMessagesResponse,
-  ChatMessageSkillCall,
+  ChatMessageToolCall,
   ChatThread,
 } from "@/types/chat";
 import type { AgentResponse } from "@/types/agent";
@@ -792,7 +792,7 @@ export const leadApi = {
  */
 export interface StreamingState {
   isStreaming: boolean;
-  currentSkillCalls: ChatMessageSkillCall[];
+  currentToolCalls: ChatMessageToolCall[];
   pendingMessage: string;
 }
 
@@ -827,8 +827,8 @@ export interface ActivityItem {
 export interface PostItem {
   id: string;
   agent_id: string;
-  agent_name: string;
-  agent_picture?: string;
+  agent_name?: string | null;
+  agent_picture?: string | null;
   title: string;
   excerpt?: string;
   slug?: string;
@@ -1005,21 +1005,34 @@ export const publicApi = {
 };
 
 /**
+ * Basic agent display info, resolved by the backend at read time.
+ */
+export interface AgentInfo {
+  id: string;
+  name?: string | null;
+  picture?: string | null;
+  slug?: string | null;
+}
+
+/**
  * Autonomous Task type definition
  */
 export interface AutonomousTask {
   id: string;
-  name?: string | null;
-  description?: string | null;
+  team_id?: string;
+  target_agent_id?: string | null;
+  target_agent?: AgentInfo | null;
+  created_by?: string | null;
+  name?: string;
+  description?: string;
   cron?: string | null;
-  minutes?: number | null;
   trigger_type?: "schedule" | "xian_event";
   xian_event?: XianEventTrigger | null;
   prompt: string;
   enabled: boolean;
   has_memory: boolean;
-  status?: string | null;
-  next_run_time?: string | null;
+  status?: string;
+  next_run_time?: string;
   chat_id: string;
 }
 
@@ -1040,34 +1053,49 @@ export interface XianEventTrigger {
   dex_price_change?: XianDexPriceChangeTrigger | null;
 }
 
-export interface AgentTasksGroup {
+/**
+ * One run of an autonomous task; its log is a group of chat messages.
+ */
+export interface AutonomousExecution {
+  id: string;
+  task_id: string;
+  team_id: string;
   agent_id: string;
-  agent_slug: string | null;
-  agent_name: string | null;
-  agent_image: string | null;
-  tasks: AutonomousTask[];
+  target_agent_id?: string | null;
+  chat_id: string;
+  message_id: string;
+  trigger: "cron" | "manual" | "xian_event";
+  triggered_by?: string | null;
+  status: "running" | "success" | "error";
+  error?: string | null;
+  result?: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  cached_input_tokens: number;
+  credit_cost?: number | string | null;
+  message_count: number;
+  cold_start_cost: number;
+  started_at?: string | null;
+  finished_at?: string | null;
+}
+
+export interface AutonomousExecutionsResponse {
+  data: AutonomousExecution[];
+  has_more: boolean;
+  next_cursor: string | null;
 }
 
 /**
  * Autonomous API functions
- * Based on app/local/autonomous.py
+ * Based on app/local/autonomous.py — tasks belong to the team.
  */
 export const autonomousApi = {
-  async listAllTasks(): Promise<AgentTasksGroup[]> {
-    const response = await fetch(`${API_BASE}/autonomous`);
-    if (!response.ok) {
-      throw new Error(
-        `Failed to list all autonomous tasks: ${response.statusText}`,
-      );
-    }
-    return response.json();
-  },
   /**
-   * List all autonomous tasks for an agent
-   * GET /agents/{agentId}/autonomous
+   * List the team's autonomous tasks
+   * GET /autonomous
    */
-  async listTasks(agentId: string): Promise<AutonomousTask[]> {
-    const response = await fetch(`${API_BASE}/agents/${agentId}/autonomous`);
+  async listTasks(): Promise<AutonomousTask[]> {
+    const response = await fetch(`${API_BASE}/autonomous`);
     if (!response.ok) {
       throw new Error(
         `Failed to list autonomous tasks: ${response.statusText}`,
@@ -1078,13 +1106,12 @@ export const autonomousApi = {
 
   /**
    * Create a new autonomous task
-   * POST /agents/{agentId}/autonomous
+   * POST /autonomous
    */
   async createTask(
-    agentId: string,
     data: Omit<AutonomousTask, "id" | "chat_id">,
   ): Promise<AutonomousTask> {
-    const response = await fetch(`${API_BASE}/agents/${agentId}/autonomous`, {
+    const response = await fetch(`${API_BASE}/autonomous`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -1103,23 +1130,19 @@ export const autonomousApi = {
 
   /**
    * Update an autonomous task
-   * PATCH /agents/{agentId}/autonomous/{taskId}
+   * PATCH /autonomous/{taskId}
    */
   async updateTask(
-    agentId: string,
     taskId: string,
     data: Partial<AutonomousTask>,
   ): Promise<AutonomousTask> {
-    const response = await fetch(
-      `${API_BASE}/agents/${agentId}/autonomous/${taskId}`,
-      {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(data),
+    const response = await fetch(`${API_BASE}/autonomous/${taskId}`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
       },
-    );
+      body: JSON.stringify(data),
+    });
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
       throw new Error(
@@ -1131,16 +1154,80 @@ export const autonomousApi = {
   },
 
   /**
-   * Delete an autonomous task
-   * DELETE /agents/{agentId}/autonomous/{taskId}
+   * Get a single autonomous task
+   * GET /autonomous/{taskId}
    */
-  async deleteTask(agentId: string, taskId: string): Promise<void> {
+  async getTask(taskId: string): Promise<AutonomousTask> {
+    const response = await fetch(`${API_BASE}/autonomous/${taskId}`);
+    if (!response.ok) {
+      throw new Error(`Failed to get autonomous task: ${response.statusText}`);
+    }
+    return response.json();
+  },
+
+  /**
+   * Trigger one manual run of an autonomous task
+   * POST /autonomous/{taskId}/execute
+   */
+  async executeTask(taskId: string): Promise<void> {
+    const response = await fetch(`${API_BASE}/autonomous/${taskId}/execute`, {
+      method: "POST",
+    });
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({}));
+      throw new Error(
+        errorData.msg || `Failed to run task: ${response.statusText}`,
+      );
+    }
+  },
+
+  /**
+   * List executions of an autonomous task, newest first
+   * GET /autonomous/{taskId}/executions
+   */
+  async listExecutions(
+    taskId: string,
+    cursor?: string,
+  ): Promise<AutonomousExecutionsResponse> {
+    const params = new URLSearchParams();
+    if (cursor) params.set("cursor", cursor);
+    const query = params.toString();
     const response = await fetch(
-      `${API_BASE}/agents/${agentId}/autonomous/${taskId}`,
-      {
-        method: "DELETE",
-      },
+      `${API_BASE}/autonomous/${taskId}/executions${query ? `?${query}` : ""}`,
     );
+    if (!response.ok) {
+      throw new Error(`Failed to list executions: ${response.statusText}`);
+    }
+    return response.json();
+  },
+
+  /**
+   * Get the chat message log of one execution, oldest first
+   * GET /autonomous/{taskId}/executions/{executionId}/messages
+   */
+  async getExecutionMessages(
+    taskId: string,
+    executionId: string,
+  ): Promise<ChatMessage[]> {
+    const response = await fetch(
+      `${API_BASE}/autonomous/${taskId}/executions/${executionId}/messages`,
+    );
+    if (!response.ok) {
+      throw new Error(
+        `Failed to get execution messages: ${response.statusText}`,
+      );
+    }
+    return response.json();
+  },
+
+  /**
+   * Delete an autonomous task
+   * DELETE /autonomous/{taskId}
+   */
+  async deleteTask(taskId: string): Promise<void> {
+    const response = await fetch(`${API_BASE}/autonomous/${taskId}`, {
+      method: "DELETE",
+    });
     if (!response.ok) {
       throw new Error(
         `Failed to delete autonomous task: ${response.statusText}`,

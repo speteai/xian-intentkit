@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import re
+import socket
 from datetime import datetime
 from html import escape
 from pathlib import Path
@@ -48,29 +50,58 @@ _RAW_VARS = {"content"}
 # Allowed URL schemes for image fetching (blocks file://, data:, etc.)
 _ALLOWED_SCHEMES = {"http", "https"}
 
+# Empty stand-in returned for any blocked resource so rendering still succeeds.
+_BLOCKED_RESOURCE = {"string": b"", "mime_type": "image/png"}
+
+
+def _is_disallowed_address(hostname: str) -> bool:
+    """Return True if the hostname resolves to a non-public IP (SSRF guard).
+
+    Blocks loopback, private, link-local, reserved, multicast, and unspecified
+    ranges (e.g. 127.0.0.1, 10.0.0.0/8, 169.254.169.254) so server-side asset
+    fetching cannot reach internal services. Fails closed: a host that cannot be
+    resolved is treated as disallowed.
+    """
+    try:
+        infos = socket.getaddrinfo(hostname, None)
+    except (socket.gaierror, UnicodeError, ValueError):
+        return True
+
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            return True
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_reserved
+            or ip.is_multicast
+            or ip.is_unspecified
+        ):
+            return True
+    return False
+
 
 def _safe_url_fetcher(url: str, timeout: int = 10, ssl_context: Any = None) -> Any:
-    """URL fetcher for WeasyPrint that blocks non-HTTP schemes (SSRF prevention)."""
+    """URL fetcher for WeasyPrint that blocks non-HTTP schemes and non-public
+    hosts (SSRF prevention).
+
+    The host is resolved and rejected if it maps to a private/internal address.
+    This is the requested host only; it does not follow redirects, so a public
+    host that 3xx-redirects to an internal one is not covered here and should be
+    constrained at the network egress layer.
+    """
     parsed = urlparse(url)
     if parsed.scheme not in _ALLOWED_SCHEMES:
-        return {"string": b"", "mime_type": "image/png"}
+        return _BLOCKED_RESOURCE
+    if not parsed.hostname or _is_disallowed_address(parsed.hostname):
+        return _BLOCKED_RESOURCE
 
     from weasyprint import default_url_fetcher
 
     return default_url_fetcher(url, timeout=timeout, ssl_context=ssl_context)
-
-
-def _resolve_image_url(url: str | None, cdn_base: str | None) -> str:
-    """Resolve a potentially relative image URL to an absolute URL."""
-    if not url:
-        return ""
-    if url.startswith("http://") or url.startswith("https://"):
-        return url
-    if cdn_base:
-        base = cdn_base.rstrip("/")
-        rel = url.lstrip("/")
-        return f"{base}/{rel}"
-    return url
 
 
 def _render_template(template: str, **kwargs: object) -> str:
@@ -112,8 +143,6 @@ def _generate_pdf(
     agent_name: str,
     created_at: datetime,
     tags: list[str] | None = None,
-    cover: str | None = None,
-    cdn_base: str | None = None,
 ) -> bytes:
     """Convert post content to a styled PDF. Runs synchronously (CPU-bound)."""
     import markdown as md
@@ -126,7 +155,6 @@ def _generate_pdf(
     )
 
     date_str = created_at.strftime("%B %d, %Y")
-    resolved_cover = _resolve_image_url(cover, cdn_base)
 
     full_html = _render_template(
         _POST_TEMPLATE,
@@ -135,7 +163,6 @@ def _generate_pdf(
         agent_name=agent_name,
         date=date_str,
         tags=tags or [],
-        cover=resolved_cover,
     )
 
     result = HTML(string=full_html, url_fetcher=_safe_url_fetcher).write_pdf()
@@ -150,8 +177,6 @@ async def generate_post_pdf(
     agent_name: str,
     created_at: datetime,
     tags: list[str] | None = None,
-    cover: str | None = None,
-    cdn_base: str | None = None,
 ) -> bytes:
     """Convert post content to a styled PDF asynchronously.
 
@@ -165,29 +190,24 @@ async def generate_post_pdf(
         agent_name,
         created_at,
         tags,
-        cover,
-        cdn_base,
     )
 
 
 async def post_pdf_response(
     post: Any,
     filename: str | None = None,
-    cdn_base: str | None = None,
 ) -> Response:
     """Generate a PDF from a post record and return it as a download Response.
 
     Accepts any object with title, markdown, agent_name, created_at, tags,
-    cover, slug, and id attributes (e.g., AgentPostTable).
+    slug, and id attributes (e.g., an enriched AgentPost).
     """
     pdf_bytes = await generate_post_pdf(
         title=post.title,
         markdown_content=post.markdown,
-        agent_name=post.agent_name,
+        agent_name=post.agent_name or post.agent_id,
         created_at=post.created_at,
         tags=post.tags,
-        cover=post.cover,
-        cdn_base=cdn_base,
     )
     fname = filename or f"{post.slug or post.id}.pdf"
     return Response(

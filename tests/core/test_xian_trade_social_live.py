@@ -43,10 +43,10 @@ def test_build_agent_payload_uses_linked_account_mode():
         social=social,
     )
 
-    twitter_skill = payload["skills"]["twitter"]
-    assert twitter_skill["auth_mode"] == "linked_account"
-    assert "consumer_key" not in twitter_skill
-    assert "access_token" not in twitter_skill
+    twitter_tool = payload["tools"]["twitter"]
+    assert twitter_tool["auth_mode"] == "linked_account"
+    assert "consumer_key" not in twitter_tool
+    assert "access_token" not in twitter_tool
 
 
 def test_build_agent_payload_uses_self_key_mode():
@@ -75,10 +75,10 @@ def test_build_agent_payload_uses_self_key_mode():
         social=social,
     )
 
-    twitter_skill = payload["skills"]["twitter"]
-    assert twitter_skill["auth_mode"] == "self_key"
-    assert twitter_skill["consumer_key"] == "consumer-key"
-    assert twitter_skill["access_token_secret"] == "access-token-secret"
+    twitter_tool = payload["tools"]["twitter"]
+    assert twitter_tool["auth_mode"] == "self_key"
+    assert twitter_tool["consumer_key"] == "consumer-key"
+    assert twitter_tool["access_token_secret"] == "access-token-secret"
 
 
 def test_extract_trade_hash_uses_last_transaction_hash():

@@ -1,3 +1,391 @@
+# Release v2.6.3
+
+## Improvements
+
+- Observability traces (Langfuse) now record a more accurate per-request cost: when the provider reports the actual charge (e.g. OpenRouter) it is used directly, otherwise the cost is computed from the model catalog — and cached input tokens are now priced at their discounted rate instead of being undercounted. No user-facing changes.
+
+# Release v2.6.2
+
+## Improvements
+
+- Internal plumbing only, no user-facing changes: added a cached team display-info lookup (team name/avatar) for read-time enrichment, and ensured the automated test suite no longer sends observability traces to Langfuse.
+
+# Release v2.6.1
+
+## New Features
+
+- Added Moonshot Kimi K2.7 Code, a coding-focused model, to the list of selectable LLM models.
+
+# Release v2.6.0
+
+## New Features
+
+- LLM models served through OpenRouter can now be pinned to a specific upstream provider. When a model defines an origin provider it is locked to that provider with no automatic fallback; models without one continue to let OpenRouter choose. This gives operators precise control over which upstream serves each OpenRouter model.
+
+## Improvements
+
+- The catalog of available LLM models is now defined in a single, easy-to-edit configuration file, replacing the previous comma-separated format and making it simpler to add, adjust, and annotate models.
+- Streamlined how model information is sourced: the bundled catalog is now the single source of truth, the unused database-override path was removed, and model lookups are served entirely from memory — removing unnecessary database and cache round-trips.
+
+# Release v2.5.1
+
+## Improvements
+
+- The team lead assistant now runs on a newer, more capable model (Gemini 3.5 Flash), improving the quality of its conversations and its delegation to team agents. Individual team agents are unaffected.
+
+# Release v2.5.0
+
+## New Features
+
+- Added Langfuse as an observability option alongside the existing LangSmith integration. Each deployment chooses a tracing service through its configuration: when Langfuse credentials are provided it is used automatically and LangSmith is turned off; otherwise LangSmith continues to be used. This makes it easy to evaluate both services and settle on the one that fits best.
+
+# Release v2.4.2
+
+## Improvements
+
+- MCP-based tool integrations (such as CoinGecko) are now configured with a single per-service control instead of a long per-tool list, and always expose whatever the remote service currently offers. There is no longer any need to re-sync when a provider changes its tools.
+
+## Bug Fixes
+
+- Fixed an issue where MCP-based tools could silently stop working after the remote provider changed its set of available tools.
+
+# Release v2.4.1
+
+## Improvements
+
+- WeChat agents can now reply using rich Markdown formatting — headings, bold and strikethrough text, bulleted (including nested) and numbered lists, blockquotes, links, inline code, code blocks, tables and dividers — instead of plain text only, making their replies clearer and easier to read.
+
+# Release v2.4.0
+
+## New Features
+
+- The package can now be installed with optional extras: `intentkit[pdf]` adds PDF generation support and `intentkit[ollama]` adds local Ollama model support, so deployments that don't need them stay lean.
+
+## Improvements
+
+- Internal architecture cleanup: the codebase now enforces a strict module layering, and the agent execution engine was reorganized into smaller, focused modules. Behavior and public APIs are unchanged.
+- The dependency list was tidied — unused packages removed and previously implicit ones now declared explicitly — for more reliable and reproducible installs.
+- Stronger automated quality gates (type checking, architecture-layer rules, dependency hygiene) and broader continuous-integration coverage now span the Python, Go and frontend code.
+- The DeFi Llama tool test suite was moved out of the shipped package and rewritten, so the published library no longer carries test files.
+
+## Bug Fixes
+
+- Fixed bugs in the tool integration module: external MCP-wrapped tools now send the correct tool name to remote servers, the Jupiter price and quote tools now honor their per-agent enable/disable settings, the Venice image-enhance tool can now be enabled, and the DeFi Llama price-chart tool now returns data instead of an empty result.
+
+# Release v2.3.1
+
+## Improvements
+
+- LangSmith tracing settings are now managed by the system configuration: values can come from environment variables or the AWS secret, the trace project name defaults to "intentkit", and stray legacy tracing variables in the deployment can no longer flip the tracing switch.
+- Configuration values accidentally wrapped in quotes (a common mistake in docker environment blocks) are now sanitized automatically for all settings.
+
+# Release v2.3.0
+
+## New Features
+
+- LangSmith tracing support: agent conversation runs now carry filterable metadata — environment, agent, team, user, channel, conversation thread, app and model — so all deployments can share a single LangSmith project and still be filtered by any of these dimensions. Multi-turn conversations are grouped in the LangSmith Threads view. Chat title generation calls are tagged and named as well. Tracing stays off unless the standard LangSmith environment variables are set on the server.
+
+## Improvements
+
+- Test runs never send traces to LangSmith, even when tracing is enabled in the developer's local environment.
+
+# Release v2.2.0
+
+## New Features
+
+- Agent display info (name, avatar, slug) is now resolved when content is read, backed by a shared Redis cache with a one-day TTL. Posts, activities, the team feed, post PDFs and push notifications always show the agent's current name and avatar; renaming an agent or changing its avatar propagates to all services immediately.
+- Autonomous task responses include the target agent's display info (`target_agent`), so clients can render the pinned agent as name + avatar + link instead of a raw ID. The frontend task pages do exactly that.
+
+## Breaking Changes
+
+- The denormalized `agent_name`/`agent_picture` snapshot columns on `agent_posts` and `agent_activities` are dropped automatically at startup. The historical publish-time snapshots are discarded; content now always reflects the agent's current profile.
+
+## Upgrade Notes
+
+- Deploy all backend services together for this release: instances of the previous version fail to read or publish posts/activities once the snapshot columns are dropped.
+
+# Release v2.1.2
+
+## Improvements
+
+- Existing tasks are now moved to team ownership automatically when the autonomous service starts — no manual migration step per environment. The import is skipped once tasks are present; if it cannot run yet, the service retries every minute and raises a single alert.
+- The migration now tolerates malformed legacy task data instead of failing as a whole.
+
+# Release v2.1.1
+
+## Improvements
+
+- WeChat push messages that cannot be delivered because the recipient has been inactive too long are now treated as an expected condition and skipped quietly, instead of triggering system error alerts.
+
+# Release v2.1.0
+
+## New Features
+
+- Autonomous tasks now belong to the team instead of a single agent. A task can target a specific agent, or leave the choice to the team lead, which delegates each run to the right agent.
+- Every task run is now recorded as an execution: status, how it was triggered, duration, token and credit usage, and a result preview, with the complete per-run log available from the new task detail page.
+- Tasks can be started on demand with the new "Run Now" action, in addition to their schedule.
+- A new task-manager assistant under the team lead handles tasks in conversation: create, edit, retarget, or remove scheduled tasks by simply asking the lead.
+- Tasks record who created them.
+
+## Improvements
+
+- Overlapping runs of the same task are prevented automatically, and runs orphaned by a service restart are cleaned up on the next run.
+- The scheduler process is leaner: agent and lead executions are routed to the core service instead of running inside the scheduler.
+- Fixed the long-standing issue where task logs could not be viewed; logs are now reliably available per run.
+
+## Upgrade Notes
+
+- After deploying, run `python scripts/migrate_autonomous_to_team.py` once to move existing per-agent tasks to their teams. The script is idempotent; agents without a team are skipped with a warning. The legacy task data on agents is kept for this release and will be removed in the next one.
+
+# Release v2.0.5
+
+## New Features
+
+- Team leads can now browse public agents from other teams, follow the useful ones, and delegate tasks to them just like in-team agents.
+
+## Improvements
+
+- The team lead now knows to hand off post and activity publishing to the right agents instead of doing everything itself.
+- Smarter model selection guidance when the lead creates or updates agents.
+- Channel connectivity incidents (WeChat and Telegram) now trigger a single consolidated alert with a follow-up when service recovers, instead of a flood of repeated error messages; reconnection attempts also back off more patiently during longer outages.
+
+# Release v2.0.4
+
+## Bug Fixes
+
+- Downloaded post PDFs no longer include the cover image, keeping the exported document consistent with the post and shared pages.
+
+## Improvements
+
+- Removed a deprecated internal utility that was no longer in use, trimming the codebase with no change to existing behavior.
+
+# Release v2.0.3
+
+## Improvements
+
+- Removed a superseded internal agent-management component that had already been fully replaced by the team lead experience, trimming the codebase with no change to existing behavior.
+- Made agent creation and editing a little faster by reusing the cached catalog of available tools instead of rebuilding it on every request.
+
+# Release v2.0.2
+
+## Improvements
+
+- Reduced noisy error alerts from the WeChat integration. Brief connection hiccups that recover on their own — common in the first moments after a restart — are no longer reported as errors; only sustained connection problems are escalated, making genuine issues easier to spot.
+
+# Release v2.0.1
+
+## Improvements
+
+- Upgraded locked dependencies across the backend and the web frontend to their current upstream releases.
+- Resolved all outstanding security advisories reported for backend and frontend dependencies.
+- Removed unused legacy packages left over from the move to the standalone messaging adapters, reducing the install footprint.
+
+# Release v2.0.0
+
+## Improvements
+
+- The platform's "skill" concept has been renamed to "tool" everywhere — in agent configuration, the API, and stored data — to align with standard agent terminology and make room for the upcoming Agent Skills capability. What used to be called a skill is now a tool, and skill categories are now "toolsets".
+- Existing agents, conversation history, and billing records are upgraded automatically the first time the updated service starts, so upgrading requires no manual migration steps.
+
+# Release v1.2.18
+
+## New Features
+
+- Agents running on models without a built-in web search (such as DeepSeek and MiniMax) now have reliable Internet Search. It draws on several search providers behind the scenes and automatically falls back to another whenever one is unavailable or out of quota, so searches keep succeeding without any manual switching.
+
+## Improvements
+
+- Web search is now delivered through a single, consistent built-in capability for these models; the standalone Tavily skill has been retired and its functionality folded into the unified search.
+
+# Release v1.2.17
+
+## New Features
+
+- Agents now report the current time together with a numeric Unix timestamp, so tools and workflows that need an exact machine-readable time value can use it directly.
+
+## Improvements
+
+- Agents running on OpenRouter models with Internet Search enabled can now read full web pages natively, on top of searching — giving more complete and reliable answers when they need details from a specific page.
+- Made timekeeping consistent across every agent: all models now use the same built-in time tool, so the time format and behavior no longer depend on the underlying model provider.
+
+# Release v1.2.16
+
+## New Features
+
+- Shared posts can now be downloaded as a styled PDF directly from their public share page, so a post can be saved or printed without signing in.
+- Expanded the available AI model lineup: added Qwen3.7 Max, Qwen3.6 Flash, and MiniMax M3, and upgraded Claude Opus to version 4.8.
+
+## Improvements
+
+- Strengthened safeguards on the PDF rendering service so it can no longer be tricked into fetching internal or restricted network addresses.
+- Bumped locked dependencies to current upstream releases.
+
+# Release v1.2.15
+
+## New Features
+
+- Agents with Internet Search enabled can now save external images to our CDN so the links stay valid in long-form output. When an agent is writing an article or post and wants to embed an image it found online, it can persist the image to our storage and reference it via a permanent CDN URL — protecting against broken images later when the source site rotates or removes the original asset. The capability is available across every supported LLM provider.
+
+# Release v1.2.14
+
+## Improvements
+
+- Activity links pushed into WeChat can now be served through a separate CDN domain for faster in-app loading. When `WECHAT_BASE_URL` is configured, share links inside WeChat messages are rewritten from the canonical app domain to the CDN domain at send time. Other channels (Telegram), persisted chat history, and frontend responses continue to use the canonical app domain unchanged.
+- Bumped locked dependencies to current upstream releases.
+
+# Release v1.2.13
+
+## Improvements
+
+- Added Google's newly released Gemini 3.5 Flash to the model catalog, available via both the Google native key and OpenRouter. The model offers stronger reasoning than the Gemini 3 Flash tier while keeping the full 1M-token context, native image / audio / video / PDF inputs, and Flash-class latency, giving team agents a new mid-tier multimodal option.
+- Refreshed DeepSeek's official pricing to reflect DeepSeek's current promotional discount: DeepSeek V4 Pro on the official key is now 75% off (running through 2026-05-31), and the cache-hit input rate on DeepSeek V4 Flash drops to one tenth of its launch price. Agents that route through the DeepSeek native key automatically benefit from the lower rates. OpenRouter routes for the same models are unaffected.
+- Bumped locked dependencies to current upstream releases.
+
+# Release v1.2.12
+
+## Improvements
+
+- Long agent conversations now cost less to persist. Checkpoint storage for chat history switches from a full per-step snapshot to incremental writes, so the same conversation that previously grew its database footprint quadratically with the number of turns now grows linearly. For threads that run dozens of turns, this is a meaningful reduction in both Postgres write volume and total stored bytes; existing threads continue to work without migration.
+- Conversations on Anthropic models (Claude family) now use Anthropic's native prompt caching for the system prompt and tool definitions. For agents with long instructions or many tools — which is most of our team agents — this can cut input-token cost by 50-90% on repeated turns within a 5-minute cache window, without changing model behavior.
+- Refreshed all LangChain and LangGraph dependency floors to match the actual installed 1.x lockfile, so new installs no longer risk resolving to versions that pre-date the agent and middleware framework we already rely on.
+
+# Release v1.2.11
+
+## Improvements
+
+- Added a new `cn_stock` skill package that surfaces Chinese A-share market data (Shanghai / Shenzhen / Beijing exchanges) to agents through nine tools backed by the `akshare` library: real-time spot quote, K-line history, major-index snapshot with optional 30-day history, industry/concept board snapshots ranked by intraday change, capital flow for an individual stock or the whole market, stock-specific or macro financial news, the day's listed-company announcements, fundamental financial metrics by reporting period, and a trading-day calendar gate for scheduled tasks. All akshare calls are dispatched off the event loop via `asyncio.to_thread`, share a category-level 60/min global rate limit, and use short-TTL Redis caching (10s for live quotes, up to 24h for the trading calendar) to absorb retry storms against akshare's free public endpoints. Stock codes accept any of the common formats (`600519`, `sh600519`, `SH600519`, `600519.SH`) and are normalized internally; the BSE `920xxx` prefix introduced in 2025 is correctly classified as Beijing without sweeping in `900xxx` SSE B-shares. Defaults for "today" use Asia/Shanghai rather than the server's local clock, so an agent running on a UTC host gets the right trading day during the Beijing morning window. Four ready-to-use public agents ship with the package — a market-overview leaf, a quote leaf, a news leaf, and a fundamentals leaf — designed to be composed by a team-built orchestrator via `lead_call_agent`.
+
+## Bug Fixes
+
+- Agent autonomous cron triggers are now pinned to UTC. They were previously created via APScheduler's `CronTrigger.from_crontab` without an explicit timezone, so the cron expression was interpreted in whatever local time the worker process happened to be running in; the same agent's `0 9 * * *` trigger would fire at a different wall-clock instant depending on which environment landed it, and could silently shift across DST transitions on hosts that observe them. The new triggers explicitly use UTC, matching the heartbeat trigger already in the same file, so schedules are stable and reproducible across environments.
+
+# Release v1.2.10
+
+## Improvements
+
+- The flagship OpenAI image-generation skill now uses the newly released GPT Image 2 model in place of GPT Image 1.5. GPT Image 2 produces higher-quality images and follows prompts more accurately. The per-call price is increased to reflect the new model's higher cost — about 1.5x the previous price at default quality.
+
+# Release v1.2.9
+
+## Improvements
+
+- The lead-agent's `lead_get_team_info` skill now also reports the team's public-agent quota usage (`public_agent_limit` and `current_public_agent_count`), so the lead can advise users before they try to publish another agent that would push them over the quota. The two underlying queries (team members + public-agent count) now run in parallel via `asyncio.gather`.
+- Added a `publish_agent` skill to the agent-manager so the manager can publish (or republish) the active agent to public on behalf of the user — without asking them to switch to the publish form. The skill collects the four user-visible fields (Description, Example Intro, Examples 1–6, Tags 0–3 from a predefined ~50-category enum) and forces `fee_percentage = 1` server-side; it returns user-friendly messages when the team has reached its public-agent quota, when the agent has no team, or when the agent isn't owned by the current user, so the manager can steer the conversation accordingly. Internally, the tag enum and the four-field input model were promoted out of the team API layer into the canonical model layer (`intentkit/models/agent/tags.py`, `intentkit/models/agent/public_info.py:AgentPublishInput`) so the team-publish endpoint and the new manager skill share a single `AgentPublishInput.to_public_info()` helper, keeping the field set and the fixed `fee_percentage = 1` policy in one place.
+
+# Release v1.2.8
+
+## Improvements
+
+- Simplified the team-version "publish agent to public" flow to the fields the team UI actually needs. The previous form was schema-driven against the full `AgentPublicInfo` model and surfaced every field on it, including the web3-era ticker / token-address / token-pool / external-website / x402-price / fee-percentage controls that are no longer relevant for the team product, and rendered the examples editor through a generic JSON-schema array widget that was awkward to use. The team publish endpoint now accepts only Description (required), Example Intro (required), Examples (required, 1–6 entries with name / description / prompt), and Tags (optional, up to 3 from a predefined ~50-category list spanning productivity, creative, education, lifestyle, entertainment, knowledge, health, companion, business, and tech). Other public-info fields on the agent are left untouched on republish, so any prior values are preserved. `fee_percentage` is now fixed at 1 for every team publish regardless of what the client sends. A new `GET /schema/agent-public-tags` endpoint serves the predefined tag list with module-level caching and an HTTP cache header so the frontend can render the multi-select grouped by category.
+
+# Release v1.2.7
+
+## Bug Fixes
+
+- Fixed Gemini still rejecting requests with an "empty mimeType in inlineData" error even after v1.2.6, when the conversation had any voice/video/file attachments from before v1.2.4. Those earlier turns were stored in chat history without a content type, and Gemini's adapter failed to recover one from the URL alone, so every subsequent reply in that conversation kept failing. The platform now repairs each historical attachment on the fly — guessing the content type from the URL extension and falling back to a per-type default — and drops the attachment when no reasonable type can be determined, so a single bad legacy attachment can no longer poison an entire conversation.
+
+# Release v1.2.6
+
+## Improvements
+
+- Audio, video, and document attachments now reach every model that claims to support them, not just Gemini. The previous release used a Google-specific delivery format and silently blocked the same attachment from reaching, for example, an OpenAI- or OpenRouter-routed model that supports audio. The platform now uses a provider-agnostic delivery shape that LangChain translates into each provider's native format (OpenAI's `input_audio`, Anthropic's `document`, Gemini's `inlineData`, etc.), so the model capability flags configured per model are the single source of truth.
+
+# Release v1.2.5
+
+## Bug Fixes
+
+- Fixed audio, video, and document attachments still failing with an "empty mimeType" error against Gemini, despite v1.2.4. The previous attempt added a content-type hint to the request and relied on the LangChain adapter to fetch the file and pass it through correctly; in production that path still produced empty values. The platform now downloads the file itself before calling the model and hands the bytes plus an explicit content type directly to Gemini, which removes the empty-mimeType failure mode entirely. The content type is derived from the file's HTTP headers, falling back to its extension and a per-type default so it is never empty.
+
+# Release v1.2.4
+
+## Bug Fixes
+
+- Fixed a regression introduced in v1.2.3 where Gemini rejected every audio, video, and document attachment with an "empty mimeType" error before the model ever saw the content. Media attachments are now sent with an explicit content-type hint so the model can actually open them.
+
+# Release v1.2.3
+
+## New Features
+
+- WeChat voice messages now reach audio-capable models as actual audio. Previously, voice notes were uploaded as raw SILK files that no model could read, so the model would just see a URL with a `.silk` extension in the prompt and politely refuse. They are now transcoded to MP3 inside the WeChat integration before upload, then delivered to the model through a proper audio attachment so Gemini (and any other audio-capable model added in the future) can actually listen to them.
+- Audio, video, and document attachments now follow the same rules as images. When an attachment type matches the model's capabilities the file is forwarded to the model as a media input; when it does not, the user gets a clear, type-specific message telling them their current model can't accept that kind of input. This replaces the previous behavior where non-image attachments silently turned into a URL embedded in the prompt text.
+
+## Improvements
+
+- Tightened the WeChat attachment summary so a voice message and a separately-attached file are both counted correctly when shown back as a "User sent ..." preview.
+
+# Release v1.2.2
+
+## Improvements
+
+- Streamlined how the team lead delegates to its built-in sub-agents. The "task manager" was folded into the agent manager, since autonomous tasks always belong to an agent. Operators now have a single destination for everything about a team agent — creating it, configuring it, and scheduling its autonomous tasks — which removes a class of routing mistakes the lead used to make between the two near-identical helpers.
+
+## Bug Fixes
+
+- Fixed an issue where the agent manager could suggest skills that were not actually enabled in the current deployment. The skill catalog shown to the LLM is now filtered against the system configuration, so unavailable categories never end up in a generated agent draft.
+
+## Other
+
+- Refreshed Go integration dependencies.
+
+# Release v1.2.1
+
+## New Features
+
+- Teams can now publish their agents to the public catalog directly from the team UI. Publishing prompts the operator to fill in the agent's public-facing info (description, ticker, example prompts, and so on) and immediately makes the agent visible to other teams. Unpublishing flips it back to team-only and automatically removes every subscription that pointed at the agent so other teams stop seeing its activity going forward; previously delivered timeline posts and activity feed entries are preserved.
+- Each team now has a `public_agent_limit` (default 1) that caps how many of the team's agents can be published at the same time. Operators can raise or lower this quota for any team via the new `scripts/admin_set_public_agent_limit.py` tool.
+
+## Improvements
+
+- Refreshed dependencies via `uv sync --upgrade`.
+
+# Release v1.2.0
+
+## New Features
+
+- Added Xiaomi's MiMo Token Plan as a built-in LLM provider. Operators with a MiMo subscription can now plug in `MIMO_PLAN_API_KEY` to make the new `mimo-v2.5-pro` and `mimo-v2.5` models available to agents directly, without going through OpenRouter.
+
+## Breaking Changes
+
+- The MiniMax provider environment variable was renamed from `MINIMAX_API_KEY` to `MINIMAX_PLAN_API_KEY` to reflect that the integration uses the MiniMax subscription plan. Deployments that referenced the old name need to update their configuration; there is no automatic fallback.
+
+# Release v1.1.0
+
+## New Features
+
+- WeChat agents now proactively reach out before their reply window closes. WeChat only lets a bot push messages within a day of the user's last inbound message; once that window expires, scheduled posts and other proactive notifications stop arriving. About 30 minutes before the window closes, the agent now sends a friendly heads-up that prompts the user to reply with any message (or assign a new task) to keep the channel open, and folds in a quick status summary of the team's agents and any pending autonomous tasks.
+
+# Release v1.0.0
+
+## New Features
+
+- WeChat agents now accept voice, video, and file messages in addition to images. Users can send an audio note, a short video, or a document and the agent will receive the content directly instead of a "type not supported" fallback.
+
+## Improvements
+
+- Expanded the catalog of selectable LLM models — the latest DeepSeek, Claude Opus, Kimi, and MiMo releases are now available when configuring agents.
+- When an agent's underlying model returns an empty response (for example, Gemini rejecting a malformed tool call), the conversation thread now recovers automatically instead of becoming stuck. The offending turn is cleaned up, and internal logs capture the surrounding tool-call history so engineers can diagnose the cause.
+
+## Other
+
+- Refreshed internal dependencies across the Python backend and Go integrations.
+
+# Release v0.18.0
+
+## New Features
+
+- WeChat agents now accept voice, video, and file messages in addition to images. Users can send an audio note, a short video, or a document and the agent will receive the content directly instead of a "type not supported" fallback.
+
+## Improvements
+
+- Expanded the catalog of selectable LLM models — the latest DeepSeek, Claude Opus, Kimi, and MiMo releases are now available when configuring agents.
+- When an agent's underlying model returns an empty response (for example, Gemini rejecting a malformed tool call), the conversation thread now recovers automatically instead of becoming stuck. The offending turn is cleaned up, and internal logs capture the surrounding tool-call history so engineers can diagnose the cause.
+
+## Other
+
+- Refreshed internal dependencies across the Python backend and Go integrations.
+
+**Full Changelog**: https://github.com/crestalnetwork/intentkit/compare/v0.17.60...v0.18.0
+
 # Release v0.17.60
 
 ## Bug Fixes

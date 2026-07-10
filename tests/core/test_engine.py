@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from langchain.agents.middleware import ToolRetryMiddleware
 from langchain_core.messages import AIMessage
+from langchain_core.tools import BaseTool
 from langchain_core.tools.base import ToolException
 
 from intentkit.core.engine import stream_agent
@@ -13,6 +14,7 @@ from intentkit.core.executor import (
     agents_updated,
     build_executor,
 )
+from intentkit.core.middleware import ToolBindingMiddleware
 from intentkit.models.agent import Agent, AgentData
 from intentkit.models.agent.core import AgentVisibility
 from intentkit.models.chat import AuthorType, ChatMessage, ChatMessageAttachmentType
@@ -32,7 +34,7 @@ def mock_agent():
         updated_at=datetime.now(),
         created_at=datetime.now(),
         owner="user_1",
-        skills={},
+        tools={},
         prompt="You are a helper.",
         temperature=0.7,
         visibility=AgentVisibility.PRIVATE,
@@ -83,6 +85,88 @@ async def test_build_executor(mock_agent, mock_agent_data):
         assert tool_retry.retry_on(ToolException("boom")) is False
         assert tool_retry.retry_on(RuntimeError("boom")) is True
         assert executor == mock_create_lc_agent.return_value
+
+
+def _tool_keys(tools: list) -> set[str]:
+    """Map an executor tool list to identifying keys (BaseTool name or dict type)."""
+    keys: set[str] = set()
+    for tool in tools:
+        if isinstance(tool, BaseTool):
+            keys.add(tool.name)
+        else:
+            keys.add(tool.get("type") or tool.get("name"))
+    return keys
+
+
+@pytest.mark.asyncio
+async def test_build_executor_openrouter_tools(mock_agent, mock_agent_data):
+    """OpenRouter agents use our own current_time tool plus the web_search and
+    web_fetch server tools, and never OpenRouter's datetime server tool or the
+    Cloudflare webpage reader tool."""
+    mock_agent.search_internet = True
+
+    with (
+        patch(
+            "intentkit.core.executor.create_llm_model", new_callable=AsyncMock
+        ) as mock_create_model,
+        patch("langchain.agents.create_agent") as mock_create_lc_agent,
+        patch("intentkit.core.executor.get_checkpointer"),
+        patch("intentkit.core.executor.pick_summarize_model", return_value="gpt-4o"),
+        patch("intentkit.core.middleware.SummarizationMiddleware"),
+    ):
+        mock_llm_instance = AsyncMock()
+        mock_model = AsyncMock()
+        mock_model.create_instance.return_value = mock_llm_instance
+        mock_model.info.context_length = 128000
+        mock_model.info.provider = "openrouter"
+        mock_create_model.return_value = mock_model
+
+        await build_executor(mock_agent, mock_agent_data)
+
+        middleware = mock_create_lc_agent.call_args.kwargs["middleware"]
+        tool_binding = next(m for m in middleware if isinstance(m, ToolBindingMiddleware))
+
+    keys = _tool_keys(tool_binding.private_tools)
+    assert "current_time" in keys
+    assert "openrouter:web_search" in keys
+    assert "openrouter:web_fetch" in keys
+    assert "openrouter:datetime" not in keys
+    assert "read_webpage_cloudflare" not in keys
+
+
+@pytest.mark.asyncio
+async def test_build_executor_compatible_tools(mock_agent, mock_agent_data):
+    """Providers without native search (e.g. deepseek) get the unified
+    web_search tool plus the Cloudflare reader, not the old zai tools."""
+    mock_agent.search_internet = True
+
+    with (
+        patch(
+            "intentkit.core.executor.create_llm_model", new_callable=AsyncMock
+        ) as mock_create_model,
+        patch("langchain.agents.create_agent") as mock_create_lc_agent,
+        patch("intentkit.core.executor.get_checkpointer"),
+        patch("intentkit.core.executor.pick_summarize_model", return_value="gpt-4o"),
+        patch("intentkit.core.middleware.SummarizationMiddleware"),
+    ):
+        mock_llm_instance = AsyncMock()
+        mock_model = AsyncMock()
+        mock_model.create_instance.return_value = mock_llm_instance
+        mock_model.info.context_length = 128000
+        mock_model.info.provider = "deepseek"
+        mock_create_model.return_value = mock_model
+
+        await build_executor(mock_agent, mock_agent_data)
+
+        middleware = mock_create_lc_agent.call_args.kwargs["middleware"]
+        tool_binding = next(m for m in middleware if isinstance(m, ToolBindingMiddleware))
+
+    keys = _tool_keys(tool_binding.private_tools)
+    assert "current_time" in keys
+    assert "web_search" in keys
+    assert "read_webpage_cloudflare" in keys
+    assert "search_web_zai" not in keys
+    assert "read_webpage_zai" not in keys
 
 
 @pytest.mark.asyncio
@@ -184,14 +268,16 @@ async def test_stream_agent_flow(mock_agent):
     mock_executor_instance.astream = mock_astream
 
     with (
-        patch("intentkit.core.engine.get_agent", new_callable=AsyncMock) as mock_get_agent,
-        patch("intentkit.core.engine.agent_executor", new_callable=AsyncMock) as mock_executor_func,
+        patch("intentkit.core.engine.stream.get_agent", new_callable=AsyncMock) as mock_get_agent,
+        patch(
+            "intentkit.core.engine.stream.agent_executor", new_callable=AsyncMock
+        ) as mock_executor_func,
         patch("intentkit.models.chat.ChatMessageCreate.save", new_callable=AsyncMock) as mock_save,
         patch("intentkit.models.llm.LLMModelInfo.get", new_callable=AsyncMock),
         patch("intentkit.config.db.engine", new=MagicMock()),
         patch("intentkit.config.db.AsyncSession", new=MagicMock()) as mock_session_cls,
-        patch("intentkit.core.engine.expense_message", new_callable=AsyncMock),
-        patch("intentkit.core.engine.clear_thread_memory", new_callable=AsyncMock),
+        patch("intentkit.core.engine.chunks.expense_message", new_callable=AsyncMock),
+        patch("intentkit.core.engine.stream.clear_thread_memory", new_callable=AsyncMock),
     ):
         mock_get_agent.return_value = mock_agent
         mock_executor_func.return_value = (mock_executor_instance, 0.1)
@@ -201,7 +287,7 @@ async def test_stream_agent_flow(mock_agent):
         mock_session_cls.return_value = mock_session
 
         # Mock payment config to False to simplify test
-        with patch("intentkit.core.engine.config") as mock_config:
+        with patch("intentkit.core.engine.stream.config") as mock_config:
             mock_config.payment_enabled = False
 
             # mock_save is called for input message
@@ -291,8 +377,10 @@ async def test_stream_agent_rejects_unsupported_image_input(mock_agent):
     budget_status.exceeded = False
 
     with (
-        patch("intentkit.core.engine.get_agent", new_callable=AsyncMock) as mock_get_agent,
-        patch("intentkit.core.engine.agent_executor", new_callable=AsyncMock) as mock_executor_func,
+        patch("intentkit.core.engine.stream.get_agent", new_callable=AsyncMock) as mock_get_agent,
+        patch(
+            "intentkit.core.engine.stream.agent_executor", new_callable=AsyncMock
+        ) as mock_executor_func,
         patch(
             "intentkit.models.chat.ChatMessageCreate.save",
             new_callable=AsyncMock,
@@ -300,11 +388,11 @@ async def test_stream_agent_rejects_unsupported_image_input(mock_agent):
         ),
         patch("intentkit.models.llm.LLMModelInfo.get", new_callable=AsyncMock) as mock_get_model,
         patch(
-            "intentkit.core.engine.check_hourly_budget_exceeded",
+            "intentkit.core.engine.stream.check_hourly_budget_exceeded",
             new_callable=AsyncMock,
             return_value=budget_status,
         ),
-        patch("intentkit.core.engine.clear_thread_memory", new_callable=AsyncMock),
+        patch("intentkit.core.engine.stream.clear_thread_memory", new_callable=AsyncMock),
         patch(
             "intentkit.models.app_setting.AppSetting.error_message",
             new_callable=AsyncMock,
@@ -315,7 +403,7 @@ async def test_stream_agent_rejects_unsupported_image_input(mock_agent):
         mock_executor_func.return_value = (mock_executor_instance, 0.1)
         mock_get_model.return_value = MagicMock(supports_image_input=False)
 
-        with patch("intentkit.core.engine.config") as mock_config:
+        with patch("intentkit.core.engine.stream.config") as mock_config:
             mock_config.payment_enabled = False
             results = []
             async for res in stream_agent(first_msg):
@@ -323,3 +411,232 @@ async def test_stream_agent_rejects_unsupported_image_input(mock_agent):
 
     assert len(results) == 1
     assert results[0] is system_response
+
+
+def test_summarize_history_messages_captures_tool_calls():
+    from langchain_core.messages import HumanMessage
+
+    from intentkit.core.engine.recovery import summarize_history_messages
+
+    messages = [
+        HumanMessage(content="hi", id="h1"),
+        AIMessage(
+            content="",
+            id="a1",
+            tool_calls=[{"name": "search", "args": {"q": "foo"}, "id": "tc1"}],
+        ),
+        AIMessage(
+            content="",
+            id="a2",
+            tool_calls=[],
+            response_metadata={"finish_reason": "MALFORMED_FUNCTION_CALL"},
+        ),
+    ]
+
+    summary = summarize_history_messages(messages, max_messages=10)
+
+    assert len(summary) == 3
+    assert summary[0]["type"] == "HumanMessage"
+    assert summary[0]["content_preview"] == "hi"
+    assert summary[1]["tool_calls"] == [{"name": "search", "args": {"q": "foo"}}]
+    assert summary[2]["finish_reason"] == "MALFORMED_FUNCTION_CALL"
+    assert "tool_calls" not in summary[2]
+
+
+def test_summarize_history_messages_respects_max():
+    from langchain_core.messages import HumanMessage
+
+    from intentkit.core.engine.recovery import summarize_history_messages
+
+    messages = [HumanMessage(content=f"m{i}", id=f"h{i}") for i in range(20)]
+    summary = summarize_history_messages(messages, max_messages=5)
+
+    assert len(summary) == 5
+    assert [e["content_preview"] for e in summary] == [f"m{i}" for i in range(15, 20)]
+
+
+def _make_user_message(
+    user_id: str | None = "user-789",
+    author_type: AuthorType = AuthorType.WEB,
+    app_id: str | None = None,
+) -> ChatMessage:
+    return ChatMessage(
+        id="msg-1",
+        agent_id="agent-123",
+        chat_id="chat-456",
+        user_id=user_id,
+        author_id="user-789",
+        author_type=author_type,
+        message="hello",
+        app_id=app_id,
+        created_at=datetime.now(UTC),
+    )
+
+
+def test_build_stream_config_metadata(mock_agent):
+    from intentkit.config.config import config
+    from intentkit.core.engine.stream import build_stream_config
+
+    user_message = _make_user_message(app_id="app-1")
+    stream_config = build_stream_config(user_message, mock_agent, "team-1", "agent-123-chat-456")
+
+    assert stream_config.get("configurable") == {"thread_id": "agent-123-chat-456"}
+    assert stream_config.get("recursion_limit") == config.recursion_limit
+    metadata = stream_config.get("metadata")
+    assert metadata is not None
+    assert metadata["env"] == config.env
+    assert metadata["agent_id"] == "agent-123"
+    assert metadata["chat_id"] == "chat-456"
+    assert metadata["thread_id"] == "agent-123-chat-456"
+    assert metadata["channel"] == "web"
+    assert metadata["model"] == "gpt-4o"
+    assert metadata["user_id"] == "user-789"
+    assert metadata["team_id"] == "team-1"
+    assert metadata["app_id"] == "app-1"
+    # mock_agent has no owning team
+    assert "agent_team_id" not in metadata
+
+
+def test_build_stream_config_omits_missing_optional_fields(mock_agent):
+    from intentkit.config.config import config
+    from intentkit.core.engine.stream import build_stream_config
+
+    agent = mock_agent.model_copy(update={"team_id": "team-owner", "super_mode": True})
+    user_message = _make_user_message(user_id=None, author_type=AuthorType.TRIGGER)
+    stream_config = build_stream_config(user_message, agent, None, "agent-123-chat-456")
+
+    assert stream_config.get("recursion_limit") == max(config.super_recursion_limit, 1000)
+    metadata = stream_config.get("metadata")
+    assert metadata is not None
+    assert metadata["channel"] == "trigger"
+    assert metadata["agent_team_id"] == "team-owner"
+    assert "user_id" not in metadata
+    assert "team_id" not in metadata
+    assert "app_id" not in metadata
+
+
+@pytest.mark.asyncio
+async def test_cleanup_empty_model_output_removes_trailing_empty_ai():
+    from langchain_core.messages import HumanMessage, RemoveMessage
+
+    from intentkit.core.engine.recovery import cleanup_empty_model_output
+
+    empty_ai = AIMessage(content="", id="ai-empty", tool_calls=[])
+    msgs = [HumanMessage(content="hi", id="h1"), empty_ai]
+
+    snap = MagicMock()
+    snap.values = {"messages": msgs}
+
+    executor = MagicMock()
+    executor.aget_state = AsyncMock(return_value=snap)
+    executor.aupdate_state = AsyncMock()
+
+    result = await cleanup_empty_model_output(
+        executor, {"configurable": {"thread_id": "t"}}, "agent-123", "t"
+    )
+
+    assert result == msgs
+    executor.aupdate_state.assert_awaited_once()
+    update_payload = executor.aupdate_state.await_args.args[1]
+    assert "messages" in update_payload
+    removed = update_payload["messages"][0]
+    assert isinstance(removed, RemoveMessage)
+    assert removed.id == "ai-empty"
+
+
+@pytest.mark.asyncio
+async def test_cleanup_empty_model_output_removes_thinking_only_ai():
+    """Gemini MALFORMED_FUNCTION_CALL often leaves a non-empty list content
+    with thinking blocks but no text/tool_calls. `not content` would miss it."""
+    from langchain_core.messages import HumanMessage, RemoveMessage
+
+    from intentkit.core.engine.recovery import cleanup_empty_model_output
+
+    thinking_only = AIMessage(
+        content=[{"type": "thinking", "thinking": "let me..."}],
+        id="ai-thinking",
+        tool_calls=[],
+    )
+    msgs = [HumanMessage(content="hi", id="h1"), thinking_only]
+
+    snap = MagicMock()
+    snap.values = {"messages": msgs}
+
+    executor = MagicMock()
+    executor.aget_state = AsyncMock(return_value=snap)
+    executor.aupdate_state = AsyncMock()
+
+    result = await cleanup_empty_model_output(
+        executor, {"configurable": {"thread_id": "t"}}, "agent-123", "t"
+    )
+
+    assert result == msgs
+    executor.aupdate_state.assert_awaited_once()
+    removed = executor.aupdate_state.await_args.args[1]["messages"][0]
+    assert isinstance(removed, RemoveMessage)
+    assert removed.id == "ai-thinking"
+
+
+@pytest.mark.asyncio
+async def test_cleanup_empty_model_output_returns_msgs_when_update_fails():
+    """If aget_state succeeds but aupdate_state fails, diagnostics should
+    still get the messages for logging."""
+    from langchain_core.messages import HumanMessage
+
+    from intentkit.core.engine.recovery import cleanup_empty_model_output
+
+    empty_ai = AIMessage(content="", id="ai-empty", tool_calls=[])
+    msgs = [HumanMessage(content="hi", id="h1"), empty_ai]
+
+    snap = MagicMock()
+    snap.values = {"messages": msgs}
+
+    executor = MagicMock()
+    executor.aget_state = AsyncMock(return_value=snap)
+    executor.aupdate_state = AsyncMock(side_effect=RuntimeError("boom"))
+
+    result = await cleanup_empty_model_output(
+        executor, {"configurable": {"thread_id": "t"}}, "agent-123", "t"
+    )
+
+    assert result == msgs
+
+
+@pytest.mark.asyncio
+async def test_cleanup_empty_model_output_keeps_non_empty_ai():
+    from langchain_core.messages import HumanMessage
+
+    from intentkit.core.engine.recovery import cleanup_empty_model_output
+
+    normal_ai = AIMessage(content="ok", id="ai-normal")
+    msgs = [HumanMessage(content="hi", id="h1"), normal_ai]
+
+    snap = MagicMock()
+    snap.values = {"messages": msgs}
+
+    executor = MagicMock()
+    executor.aget_state = AsyncMock(return_value=snap)
+    executor.aupdate_state = AsyncMock()
+
+    result = await cleanup_empty_model_output(
+        executor, {"configurable": {"thread_id": "t"}}, "agent-123", "t"
+    )
+
+    assert result == msgs
+    executor.aupdate_state.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_cleanup_empty_model_output_swallows_state_error():
+    from intentkit.core.engine.recovery import cleanup_empty_model_output
+
+    executor = MagicMock()
+    executor.aget_state = AsyncMock(side_effect=RuntimeError("boom"))
+    executor.aupdate_state = AsyncMock()
+
+    result = await cleanup_empty_model_output(
+        executor, {"configurable": {"thread_id": "t"}}, "agent-123", "t"
+    )
+
+    assert result == []
+    executor.aupdate_state.assert_not_awaited()

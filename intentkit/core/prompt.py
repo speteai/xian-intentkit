@@ -8,6 +8,7 @@ from intentkit.models.agent import Agent
 from intentkit.models.agent_data import AgentData
 from intentkit.models.chat import AuthorType
 from intentkit.models.user import User
+from intentkit.wallets.xian_networks import is_xian_network
 
 # ============================================================================
 # CONSTANTS AND CONFIGURATION
@@ -15,7 +16,7 @@ from intentkit.models.user import User
 
 # Base system prompt components
 INTENTKIT_PROMPT = """You are an AI agent created with IntentKit.
-Your tools are called 'skills'.
+You can use the tools available to you to take actions and access external information.
 """
 
 # ============================================================================
@@ -36,14 +37,14 @@ def _build_system_header(agent: Agent) -> str:
     return prompt
 
 
-def build_system_skills_section(agent: Agent, context: AgentContext) -> str:
-    """Build system skills guide section if running in private context."""
+def build_system_tools_section(agent: Agent, context: AgentContext) -> str:
+    """Build system tools guide section if running in private context."""
     if not context.is_private:
         return ""
 
     lines = [
-        "## System Skills Guide\n\n",
-        "You have access to several system skills for internal operations:\n",
+        "## System Tools Guide\n\n",
+        "You have access to several system tools for internal operations:\n",
     ]
 
     if agent.is_post_enabled:
@@ -86,7 +87,7 @@ async def build_sub_agents_section(agent: Agent, context: AgentContext) -> str:
 
     lines = [
         "## Sub-Agents\n\n",
-        "You **only** can use the `call_agent` skill to call the following sub-agents:\n\n",
+        "You **only** can use the `call_agent` tool to call the following sub-agents:\n\n",
     ]
 
     for agent_ref in agent.sub_agents:
@@ -119,11 +120,9 @@ def _build_social_accounts_section(agent: Agent, agent_data: AgentData) -> str:
 
     social_parts = []
 
-    # Twitter info - only include if twitter skill is enabled
+    # Twitter info - only include if twitter tool is enabled
     twitter_enabled = (
-        agent.skills
-        and "twitter" in agent.skills
-        and agent.skills["twitter"].get("enabled") is True
+        agent.tools and "twitter" in agent.tools and agent.tools["twitter"].get("enabled") is True
     )
 
     if twitter_enabled and agent_data.twitter_id:
@@ -169,7 +168,7 @@ def _build_wallet_section(agent: Agent, agent_data: AgentData) -> str:
             f"Your Solana wallet address is {agent_data.solana_wallet_address}."
             f"You are now in {network_id} network."
         )
-    if agent_data.xian_wallet_address and network_id and network_id.startswith("xian-"):
+    if agent_data.xian_wallet_address and is_xian_network(network_id):
         wallet_parts.append(
             f"Your Xian wallet address is {agent_data.xian_wallet_address}."
             f"You are now in {network_id} network."
@@ -221,6 +220,13 @@ async def _build_user_info_section(context: AgentContext) -> str:
             prompt_array.append(f"User X Username: {user.x_username}\n")
         if user.telegram_username:
             prompt_array.append(f"User Telegram Username: {user.telegram_username}\n")
+        if user.timezone:
+            prompt_array.append(f"User Timezone: {user.timezone}\n")
+        if user.language:
+            prompt_array.append(
+                f"User Preferred Language: {user.language} "
+                "(reply in this language unless the user clearly switches)\n"
+            )
 
     if prompt_array:
         prompt_array.append("\n")
@@ -239,7 +245,7 @@ def build_agent_prompt(agent: Agent, agent_data: AgentData, context: AgentContex
     - Social accounts (Twitter, Telegram)
     - Wallet information
     - Agent characteristics (purpose, personality, principles)
-    - Skills-specific guides
+    - Tools-specific guides
     - Extra prompt from template
 
     Args:
@@ -251,7 +257,7 @@ def build_agent_prompt(agent: Agent, agent_data: AgentData, context: AgentContex
     """
     prompt_sections = [
         _build_system_header(agent),
-        build_system_skills_section(agent, context),
+        build_system_tools_section(agent, context),
         _build_agent_identity_section(agent),
         _build_agent_characteristics_section(agent),
         _build_social_accounts_section(agent, agent_data),
@@ -273,17 +279,20 @@ def build_agent_prompt(agent: Agent, agent_data: AgentData, context: AgentContex
 # ============================================================================
 
 
-def _build_autonomous_task_prompt(agent: Agent, context: AgentContext) -> str:
+async def _build_autonomous_task_prompt(agent: Agent, context: AgentContext) -> str:
     """Build prompt for autonomous task entrypoint."""
+    from intentkit.core.autonomous import get_autonomous_task
+    from intentkit.utils.error import IntentKitAPIError
+
     task_id = context.chat_id.removeprefix("autonomous-")
 
-    # Find the autonomous task by task_id
+    # Look up the team-owned autonomous task by id.
     autonomous_task = None
-    if agent.autonomous:
-        for task in agent.autonomous:
-            if task.id == task_id:
-                autonomous_task = task
-                break
+    if agent.team_id:
+        try:
+            autonomous_task = await get_autonomous_task(agent.team_id, task_id)
+        except IntentKitAPIError:
+            autonomous_task = None
 
     if not autonomous_task:
         # Fallback if task not found
@@ -356,8 +365,12 @@ async def build_entrypoint_prompt(agent: Agent, context: AgentContext) -> str | 
             entrypoint_prompt = _append(entrypoint_prompt, agent.xmtp_entrypoint_prompt)
     elif entrypoint == AuthorType.WECHAT.value:
         wechat_hardcoded = (
-            "WeChat only supports plain text and emoji. Do not use markdown formatting. "
-            "WeChat does not support rendering UI components. Do not call ui_ skills."
+            "WeChat now supports most Markdown formatting for agent replies. "
+            "Supported: headings of a single level only (prefer level-2 headings, `##`), "
+            "bold, strikethrough, horizontal rules, unordered lists (including nested ones), "
+            "ordered lists, blockquotes, hyperlinks, inline code, code blocks, and tables. "
+            "Not supported: italics, task lists, and images. "
+            "WeChat does not support rendering UI components. Do not call ui_ tools."
         )
         entrypoint_prompt = _append(entrypoint_prompt, wechat_hardcoded)
         if config.wechat_system_prompt:
@@ -365,7 +378,7 @@ async def build_entrypoint_prompt(agent: Agent, context: AgentContext) -> str | 
         if agent.wechat_entrypoint_prompt:
             entrypoint_prompt = _append(entrypoint_prompt, agent.wechat_entrypoint_prompt)
     elif entrypoint == AuthorType.TRIGGER.value:
-        entrypoint_prompt = "\n\n" + _build_autonomous_task_prompt(agent, context)
+        entrypoint_prompt = "\n\n" + await _build_autonomous_task_prompt(agent, context)
 
     return entrypoint_prompt
 
@@ -414,7 +427,7 @@ async def build_system_prompt(agent: Agent, agent_data: AgentData, context: Agen
     if agent.enable_long_term_memory:
         memory_section = "## Memory\n\n"
         memory_section += (
-            "If you want to add or update your memory, call the update_memory skill.\n\n"
+            "If you want to add or update your memory, call the update_memory tool.\n\n"
         )
         memory_section += "Here is your current memory:\n\n"
         if agent_data.long_term_memory:
