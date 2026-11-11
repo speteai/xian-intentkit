@@ -64,10 +64,11 @@ def decimal_from_value(value: object) -> Decimal:
 
 
 def decimal_to_contract_number(value: Decimal) -> int | Decimal:
-    normalized = value.normalize()
-    if normalized == normalized.to_integral():
-        return int(normalized)
-    return normalized
+    # normalize() rounds to the ambient precision. Preserve the exact value;
+    # the SDK canonicalizes decimal text when encoding the transaction.
+    if value == value.to_integral_value():
+        return int(value)
+    return value
 
 
 def canonical_tokens(token_a: str, token_b: str) -> tuple[str, str]:
@@ -93,10 +94,10 @@ async def resolve_pair_context(
         raise ToolException(f"No DEX pair exists for tokens {buy_token} and {sell_token}.")
 
     reserve0 = decimal_from_value(
-        await provider.get_state(pairs_contract, "pairs", int(pair_id), "reserve0")
+        await provider.get_state(pairs_contract, "pairs", str(int(pair_id)), "reserve0")
     )
     reserve1 = decimal_from_value(
-        await provider.get_state(pairs_contract, "pairs", int(pair_id), "reserve1")
+        await provider.get_state(pairs_contract, "pairs", str(int(pair_id)), "reserve1")
     )
     zero_fee = await provider.get_state(
         dex_contract,

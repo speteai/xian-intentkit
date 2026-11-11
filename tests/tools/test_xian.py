@@ -178,13 +178,13 @@ async def test_xian_dex_quote_sell(monkeypatch):
         if (contract, variable, keys) == (
             "con_pairs",
             "pairs",
-            (7, "reserve0"),
+            ("7", "reserve0"),
         ):
             return 500
         if (contract, variable, keys) == (
             "con_pairs",
             "pairs",
-            (7, "reserve1"),
+            ("7", "reserve1"),
         ):
             return 1000
         if (contract, variable, keys) == (
@@ -239,13 +239,13 @@ async def test_xian_dex_trade_buy_with_auto_approve(monkeypatch):
         if (contract, variable, keys) == (
             "con_pairs",
             "pairs",
-            (11, "reserve0"),
+            ("11", "reserve0"),
         ):
             return 500
         if (contract, variable, keys) == (
             "con_pairs",
             "pairs",
-            (11, "reserve1"),
+            ("11", "reserve1"),
         ):
             return 1000
         if (contract, variable, keys) == (
@@ -299,15 +299,17 @@ async def test_xian_dex_trade_buy_with_auto_approve(monkeypatch):
 
     provider.approve.assert_awaited_once()
     provider.send_contract_transaction.assert_awaited_once()
-    assert provider.approve.await_args.kwargs["spender"] == "con_dex"
-    approve_amount = provider.approve.await_args.kwargs["amount"]
+    approval_call = provider.approve.await_args
+    trade_call = provider.send_contract_transaction.await_args
+    assert approval_call is not None
+    assert trade_call is not None
+    assert approval_call.kwargs["spender"] == "con_dex"
+    approve_amount = approval_call.kwargs["amount"]
     assert approve_amount > Decimal("110")
     assert not isinstance(approve_amount, float)
-    trade_kwargs = provider.send_contract_transaction.await_args.kwargs["kwargs"]
-    assert provider.send_contract_transaction.await_args.kwargs["contract"] == "con_dex"
-    assert (
-        provider.send_contract_transaction.await_args.kwargs["function"] == "swapExactTokenForToken"
-    )
+    trade_kwargs = trade_call.kwargs["kwargs"]
+    assert trade_call.kwargs["contract"] == "con_dex"
+    assert trade_call.kwargs["function"] == "swapExactTokenForToken"
     assert trade_kwargs["amountIn"] > Decimal("110")
     assert trade_kwargs["amountOutMin"] == Decimal("50.2475")
     assert trade_kwargs["pair"] == 11
@@ -347,13 +349,13 @@ async def test_xian_dex_trade_requires_allowance_when_auto_approve_disabled(
         if (contract, variable, keys) == (
             "con_pairs",
             "pairs",
-            (5, "reserve0"),
+            ("5", "reserve0"),
         ):
             return 500
         if (contract, variable, keys) == (
             "con_pairs",
             "pairs",
-            (5, "reserve1"),
+            ("5", "reserve1"),
         ):
             return 1000
         if (contract, variable, keys) == (
