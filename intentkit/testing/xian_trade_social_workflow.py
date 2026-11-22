@@ -93,9 +93,9 @@ class FakeDexProvider:
     async def get_state(self, contract: str, variable: str, *keys: str) -> Any:
         if contract == "con_pairs" and variable == "toks_to_pair":
             return 9
-        if contract == "con_pairs" and variable == "pairs" and keys == (9, "reserve0"):
+        if contract == "con_pairs" and variable == "pairs" and keys == ("9", "reserve0"):
             return 1000
-        if contract == "con_pairs" and variable == "pairs" and keys == (9, "reserve1"):
+        if contract == "con_pairs" and variable == "pairs" and keys == ("9", "reserve1"):
             return 500
         if contract == "con_dex" and variable == "zero_fee_signers":
             return False

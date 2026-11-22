@@ -39,7 +39,6 @@ def _ok_response():
 def _patch_runner(stack, *, claimed=True, response=None):
     """Patch the runner's collaborators; returns the mocks that tests assert on."""
     response = response if response is not None else _ok_response()
-    stack.enter_context(patch(f"{MODULE}.clear_thread_memory", new=AsyncMock()))
     stack.enter_context(patch(f"{MODULE}.create_agent_activity", new=AsyncMock()))
     # The claim returns the persisted execution, or None when the task's run
     # slot is taken.
@@ -49,6 +48,9 @@ def _patch_runner(stack, *, claimed=True, response=None):
         else AsyncMock(return_value=None)
     )
     mocks = SimpleNamespace(
+        clear_thread_memory=stack.enter_context(
+            patch(f"{MODULE}.clear_thread_memory", new=AsyncMock())
+        ),
         claim=stack.enter_context(patch(f"{MODULE}.claim_autonomous_execution", new=claim_mock)),
         finish_execution=stack.enter_context(
             patch(f"{MODULE}.finish_autonomous_execution", new=AsyncMock())
@@ -85,6 +87,8 @@ async def test_runner_direct_path_when_target_agent_set():
         assert call is not None
         sent = call.args[0]
         assert sent.agent_id == "agent-x"
+        assert sent.chat_id == "autonomous-task-1"
+        mocks.clear_thread_memory.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -111,6 +115,8 @@ async def test_runner_lead_path_when_no_target_agent():
         # The lead message is attributed to the synthetic team lead agent.
         sent = call.args[2]
         assert sent.agent_id == "team-team-1"
+        assert sent.chat_id == "autonomous-task-1"
+        mocks.clear_thread_memory.assert_awaited_once_with("team-team-1", sent.chat_id)
 
 
 @pytest.mark.asyncio

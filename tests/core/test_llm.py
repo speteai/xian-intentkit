@@ -29,7 +29,7 @@ def test_llm_model_filtering():
         # Verify restricted providers are filtered out
         restricted_providers = {
             LLMProvider.OPENAI,
-            LLMProvider.ANTHROPIC,
+            LLMProvider.ANTHROPIC_COMPATIBLE,
             LLMProvider.GOOGLE,
             LLMProvider.DEEPSEEK,
             LLMProvider.XAI,
@@ -218,10 +218,9 @@ def test_model_id_index_suffix_matching():
         assert any("openrouter:" in k for k in matching_keys)
 
 
-def test_anthropic_models_present_when_key_is_set():
+def test_anthropic_compatible_model_present_when_configured():
     with patch("intentkit.models.llm.config") as mock_config:
         mock_config.openai_api_key = None
-        mock_config.anthropic_api_key = "sk-ant-test"
         mock_config.google_api_key = None
         mock_config.deepseek_api_key = None
         mock_config.xai_api_key = None
@@ -230,13 +229,13 @@ def test_anthropic_models_present_when_key_is_set():
         mock_config.openai_compatible_api_key = None
         mock_config.openai_compatible_base_url = None
         mock_config.openai_compatible_model = None
-        mock_config.anthropic_compatible_api_key = None
-        mock_config.anthropic_compatible_base_url = None
-        mock_config.anthropic_compatible_model = None
+        mock_config.anthropic_compatible_api_key = "placeholder"
+        mock_config.anthropic_compatible_base_url = "https://anthropic.example.test"
+        mock_config.anthropic_compatible_model = "claude-sonnet-example"
         mock_config.anthropic_compatible_model_lite = None
 
         models = load_default_llm_models()
 
-        sonnet = models.get("anthropic:claude-sonnet-4-6")
+        sonnet = models.get("anthropic_compatible:claude-sonnet-example")
         assert sonnet is not None
-        assert sonnet.provider == LLMProvider.ANTHROPIC
+        assert sonnet.provider == LLMProvider.ANTHROPIC_COMPATIBLE

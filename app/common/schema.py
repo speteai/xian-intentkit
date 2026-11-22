@@ -30,15 +30,8 @@ schema_router = APIRouter()
 PROJECT_ROOT = Path(__file__).parent.parent.parent
 
 
-def _simplify_tool_schema(tool_schema: dict[str, Any]) -> dict[str, Any]:
-    """Simplify tool schema to only keep enabled and states fields.
-
-    Args:
-        tool_schema: The original tool schema
-
-    Returns:
-        Simplified schema with only enabled, states, title, description, and type
-    """
+def simplify_tool_schema(tool_schema: dict[str, Any]) -> dict[str, Any]:
+    """Keep tool metadata, availability settings, and the choice of auth mode."""
     simplified: dict[str, Any] = {}
 
     # Keep basic metadata
@@ -46,16 +39,14 @@ def _simplify_tool_schema(tool_schema: dict[str, Any]) -> dict[str, Any]:
         if key in tool_schema:
             simplified[key] = tool_schema[key]
 
-    # Keep only enabled and states in properties
     original_properties = tool_schema.get("properties", {})
-    if original_properties:
-        simplified_properties: dict[str, Any] = {}
-        if "enabled" in original_properties:
-            simplified_properties["enabled"] = original_properties["enabled"]
-        if "states" in original_properties:
-            simplified_properties["states"] = original_properties["states"]
-        if simplified_properties:
-            simplified["properties"] = simplified_properties
+    simplified_properties = {
+        key: original_properties[key]
+        for key in ("enabled", "states", "auth_mode")
+        if key in original_properties
+    }
+    if simplified_properties:
+        simplified["properties"] = simplified_properties
 
     return simplified
 
@@ -67,7 +58,7 @@ async def get_agent_schema() -> JSONResponse:
     This function applies additional adaptations:
     - Populates the model enum from the in-memory LLM catalog (enabled models only)
     - Filters out toolsets where available() returns False
-    - Simplifies tool schemas to only keep enabled and states fields
+    - Simplifies tool schemas to keep enabled, states, and auth mode fields
     - Removes telegram-related fields
 
     **Returns:**
@@ -96,7 +87,7 @@ async def get_agent_schema() -> JSONResponse:
                 )
                 continue
 
-            simplified = _simplify_tool_schema(tool_schema)
+            simplified = simplify_tool_schema(tool_schema)
 
             states = simplified.get("properties", {}).get("states")
             if states:

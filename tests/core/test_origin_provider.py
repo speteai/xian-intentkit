@@ -5,6 +5,7 @@ from unittest.mock import patch
 import pytest
 from langchain_openrouter import ChatOpenRouter
 
+from intentkit.models import llm as llm_module
 from intentkit.models.llm import (
     LLMModelInfo,
     OpenRouterLLM,
@@ -78,6 +79,7 @@ async def test_openrouter_pins_provider_when_origin_set(monkeypatch):
         return info
 
     monkeypatch.setattr(LLMModelInfo, "get", staticmethod(fake_get))
+    monkeypatch.setattr(llm_module.config, "openrouter_api_key", "placeholder")
 
     llm = OpenRouterLLM(model_name=info.id, info=info)
     instance = await llm.create_instance()
@@ -98,6 +100,7 @@ async def test_openrouter_leaves_routing_open_without_origin(monkeypatch):
         return info
 
     monkeypatch.setattr(LLMModelInfo, "get", staticmethod(fake_get))
+    monkeypatch.setattr(llm_module.config, "openrouter_api_key", "placeholder")
 
     llm = OpenRouterLLM(model_name=info.id, info=info)
     instance = await llm.create_instance()
