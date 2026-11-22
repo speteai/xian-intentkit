@@ -39,8 +39,7 @@ async def test_telegram_send_message_posts_to_configured_chat():
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
     await site.start()
-    sockets = getattr(site._server, "sockets", None)  # pyright: ignore[reportPrivateUsage]
-    port = sockets[0].getsockname()[1]
+    port = runner.addresses[0][1]
     base_url = f"http://127.0.0.1:{port}"
 
     try:

@@ -38,8 +38,7 @@ async def test_twitter_post_tweet_uses_mock_webhook_when_configured():
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
     await site.start()
-    sockets = getattr(site._server, "sockets", None)  # pyright: ignore[reportPrivateUsage]
-    port = sockets[0].getsockname()[1]
+    port = runner.addresses[0][1]
     webhook_url = f"http://127.0.0.1:{port}/twitter"
 
     try:

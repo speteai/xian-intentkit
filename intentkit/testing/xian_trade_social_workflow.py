@@ -250,22 +250,24 @@ async def _workflow_runner(
             new=AsyncMock(return_value=provider),
         ),
     ):
-        trade_result = await trade_tool._arun(
-            side="sell",
-            buy_token="con_token",
-            sell_token="currency",
-            amount=str(context_payload["payload"].get("sell_amount", "25")),
-            auto_approve=False,
-            mode="commit",
-            wait_for_tx=True,
+        trade_result = await trade_tool.ainvoke(
+            {
+                "side": "sell",
+                "buy_token": "con_token",
+                "sell_token": "currency",
+                "amount": str(context_payload["payload"].get("sell_amount", "25")),
+                "auto_approve": False,
+                "mode": "commit",
+                "wait_for_tx": True,
+            }
         )
         trade_tx_hash = _extract_tx_hash(trade_result) or "unknown"
         message = (
             "IntentKit workflow test: auto-sell executed on Xian after "
             f"{price_change}% price change. Trade tx: {trade_tx_hash}."
         )
-        await telegram_tool._arun(text=message)
-        await twitter_tool._arun(text=message)
+        await telegram_tool.ainvoke({"text": message})
+        await twitter_tool.ainvoke({"text": message})
 
 
 async def run_trade_social_workflow_test(*, threshold_pct: float = 3.0) -> dict[str, Any]:
@@ -368,7 +370,8 @@ async def run_trade_social_workflow_test(*, threshold_pct: float = 3.0) -> dict[
                     new=AsyncMock(),
                 ):
                     await redis.set(task.cursor_key, 0)
-                    await service._sync_task(task)
+                    # Run one fake task without starting the network listeners.
+                    await service._sync_task(task)  # pyright: ignore[reportPrivateUsage]
 
         return {
             "threshold_pct": threshold_pct,
