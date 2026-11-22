@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from langchain_core.tools.base import ToolException
 
 from intentkit.tools.xian.dex_quote import XianDexQuote
 from intentkit.tools.xian.dex_trade import XianDexTrade
@@ -160,6 +161,22 @@ async def test_xian_get_events_for_tx(monkeypatch):
     assert "Indexed events for transaction tx-123" in result
     assert '"event": "Transfer"' in result
     assert '"amount": 25' in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool_cls", [XianDexQuote, XianDexTrade])
+@pytest.mark.parametrize("amount", ["Infinity", "-Infinity", "NaN", "sNaN"])
+async def test_xian_dex_rejects_nonfinite_amount_before_quoting(tool_cls, amount):
+    with (
+        patch.object(tool_cls, "get_xian_provider", new_callable=AsyncMock),
+        patch(f"{tool_cls.__module__}.quote_trade", new_callable=AsyncMock) as quote,
+        pytest.raises(ToolException, match="amount must be finite"),
+    ):
+        await tool_cls()._arun(
+            side="sell", buy_token="con_token", sell_token="currency", amount=amount
+        )
+
+    quote.assert_not_awaited()
 
 
 @pytest.mark.asyncio

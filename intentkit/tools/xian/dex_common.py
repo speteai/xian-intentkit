@@ -49,6 +49,8 @@ def parse_positive_decimal(value: str, *, field_name: str) -> Decimal:
         parsed = Decimal(str(value))
     except (InvalidOperation, ValueError, TypeError) as exc:
         raise ToolException(f"{field_name} must be a valid numeric string.") from exc
+    if not parsed.is_finite():
+        raise ToolException(f"{field_name} must be finite.")
     if parsed <= 0:
         raise ToolException(f"{field_name} must be greater than 0.")
     return parsed
