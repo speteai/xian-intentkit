@@ -1,8 +1,11 @@
 import base64
+import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import psycopg
 import pytest
+from redis.exceptions import RedisError
 from xian_py.models import IndexedEvent
 
 from intentkit.core.xian_event_triggers import (
@@ -72,6 +75,7 @@ class FakeSession:
 def _indexed_event(
     *,
     event_id: int,
+    block_height: int | None = None,
     contract: str = "currency",
     event: str = "Transfer",
     payload: dict | None = None,
@@ -83,7 +87,7 @@ def _indexed_event(
             "event": event,
             "data_indexed": payload or {},
             "tx_hash": f"tx-{event_id}",
-            "block_height": 100 + event_id,
+            "block_height": 100 + event_id if block_height is None else block_height,
         }
     )
 
@@ -210,7 +214,7 @@ async def test_handle_ws_message_requests_sync_for_custom_event(monkeypatch):
     service._tasks_by_source[task.source_key].add(task.runtime_id)
     requested: list[str] = []
 
-    async def fake_request_sync(runtime_id):
+    async def fake_request_sync(runtime_id, *, through_height):
         requested.append(runtime_id)
 
     def b64(value: str) -> str:
@@ -555,10 +559,12 @@ async def test_seed_cursor_primes_dex_baseline_from_fixed_payload(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_v4_event_worker_queues_only_matching_events(monkeypatch):
+@pytest.mark.parametrize("publish_error", [None, RedisError("unavailable")])
+async def test_v4_event_worker_queues_only_matching_events(monkeypatch, publish_error):
     from app.xian_events_v4 import V4Events
 
     redis = AsyncMock(wraps=FakeRedis())
+    redis.publish = AsyncMock(side_effect=publish_error)
     db = AsyncMock()
     service = V4Events(redis, db)
     task = _task(filters={"to": "alice"})
@@ -579,3 +585,107 @@ async def test_v4_event_worker_queues_only_matching_events(monkeypatch):
     assert params["task"] == task.task_id
     assert params["team"] == task.team_id
     assert await redis.get(task.cursor_key) == "2"
+    redis.publish.assert_awaited_once_with("intentkit:xian_event:pending", "")
+
+
+@pytest.mark.asyncio
+async def test_v4_burst_waits_for_pending_slot_and_ignores_replay(monkeypatch):
+    from app import xian_events_v4
+
+    dsn = os.getenv("INTENTKIT_TEST_PG")
+    if not dsn:
+        pytest.skip("INTENTKIT_TEST_PG not set")
+
+    task = _task(filters={"to": "alice"})
+    redis = AsyncMock(wraps=FakeRedis())
+    redis.publish = AsyncMock()
+    events = [
+        _indexed_event(event_id=i, block_height=100, payload={"to": to})
+        for i, to in enumerate(("alice", "alice", "bob", "alice", "alice"), start=1)
+    ]
+    pages = [events[:2], events[2:4], events[4:]]
+    client = FakeClient(pages * 2)
+
+    async with await psycopg.AsyncConnection.connect(dsn, autocommit=True) as db:
+        await db.execute("""
+            CREATE TEMP TABLE autonomous_tasks (
+                id text, team_id text, target_agent_id text, prompt text, enabled boolean,
+                xian_pending_prompt text, xian_last_event_id bigint
+            )
+        """)
+        await db.execute(
+            "INSERT INTO autonomous_tasks (id, team_id, target_agent_id, prompt, enabled) "
+            "VALUES (%s, %s, %s, %s, true)",
+            (task.task_id, task.team_id, task.target_agent_id, task.prompt),
+        )
+        service = xian_events_v4.V4Events(redis, db)
+        service.batch_limit = 2
+        monkeypatch.setattr(service, "_xian_client", lambda network_id: client)
+        claimed = []
+
+        # Leave every prompt pending until the next matching event has to wait.
+        async def claim_pending(_delay=0):
+            cursor = await db.execute(
+                "SELECT xian_last_event_id, xian_pending_prompt FROM autonomous_tasks"
+            )
+            event_id, prompt = await cursor.fetchone()
+            assert f'"tx_hash": "tx-{event_id}"' in prompt
+            claimed.append(event_id)
+            await db.execute("UPDATE autonomous_tasks SET xian_pending_prompt = NULL")
+
+        monkeypatch.setattr(xian_events_v4, "asyncio", SimpleNamespace(sleep=claim_pending))
+        await redis.set(task.cursor_key, 0)
+        await service._sync_task(task)
+        await claim_pending()
+        assert claimed == [1, 2, 4, 5]
+        assert await redis.get(task.cursor_key) == "5"
+
+        # A stale Redis cursor must not republish a prompt already accepted by PostgreSQL.
+        await redis.set(task.cursor_key, 0)
+        await service._sync_task(task)
+        assert client.calls == [0, 2, 4] * 2
+        assert await redis.get(task.cursor_key) == "5"
+        assert redis.publish.await_count == 4
+
+
+@pytest.mark.asyncio
+async def test_websocket_wakes_reader_before_bds_has_indexed_block(monkeypatch):
+    redis = FakeRedis()
+    task = _task()
+    service = XianEventTriggerService(redis, poll_interval_seconds=60)
+    service._tasks[task.runtime_id] = task
+    service._tasks_by_source[task.source_key].add(task.runtime_id)
+    await redis.set(task.cursor_key, 0)
+    event = _indexed_event(event_id=1)
+    client = FakeClient([[], [event]])
+    monkeypatch.setattr(service, "_xian_client", lambda network_id: client)
+    dispatch = AsyncMock()
+    monkeypatch.setattr(service, "_dispatch_event", dispatch)
+    transfer = {"type": "Transfer", "attributes": [{"key": "contract", "value": "currency"}]}
+    tx = {"height": "101", "result": {"events": [transfer, transfer]}}
+    data = {"type": "tendermint/event/Tx", "value": {"TxResult": tx}}
+    await service._handle_ws_message(task.network_id, {"result": {"data": data}})
+    await service._task_drains[task.runtime_id]
+    dispatch.assert_awaited_once_with(task, event)
+    assert client.calls == [0, 0]
+    assert await redis.get(task.cursor_key) == "1"
+
+
+@pytest.mark.asyncio
+async def test_websocket_retry_is_bounded_and_preserves_cursor(monkeypatch):
+    redis = FakeRedis()
+    task = _task()
+    service = XianEventTriggerService(redis)
+    await redis.set(task.cursor_key, 7)
+    client = FakeClient([])
+    monkeypatch.setattr(service, "_xian_client", lambda network_id: client)
+    monkeypatch.setattr("intentkit.core.xian_event_triggers.asyncio.sleep", AsyncMock())
+    await service._sync_task(task, through_height=108)
+    assert 1 < len(client.calls) <= 11
+    assert await redis.get(task.cursor_key) == "7"
+    client._batches.append([_indexed_event(event_id=8)])
+    dispatch = AsyncMock()
+    monkeypatch.setattr(service, "_dispatch_event", dispatch)
+    await service._sync_task(task)
+    dispatch.assert_awaited_once()
+    assert await redis.get(task.cursor_key) == "8"

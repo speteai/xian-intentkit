@@ -238,7 +238,8 @@ class XianEventTriggerService:
         self._tasks: dict[str, XianEventTask] = {}
         self._tasks_by_source: dict[tuple[str, str, str], set[str]] = defaultdict(set)
         self._task_drains: dict[str, asyncio.Task[None]] = {}
-        self._task_pending: set[str] = set()
+        # Highest websocket block still to read per task. Zero is a normal poll.
+        self._task_pending: dict[str, int] = {}
         self._network_listeners: dict[str, asyncio.Task[None]] = {}
         self._periodic_task: asyncio.Task[None] | None = None
         self._closed = False
@@ -335,7 +336,7 @@ class XianEventTriggerService:
 
         for task_id in list(self._task_pending):
             if task_id not in self._tasks:
-                self._task_pending.discard(task_id)
+                self._task_pending.pop(task_id, None)
 
         for runtime_id in new_task_ids:
             await self._seed_cursor(self._tasks[runtime_id])
@@ -358,26 +359,24 @@ class XianEventTriggerService:
                     self._network_listener_loop(network_id)
                 )
 
-    async def request_sync(
-        self,
-        runtime_id: str,
-    ) -> None:
+    async def request_sync(self, runtime_id: str, *, through_height: int = 0) -> None:
         if runtime_id not in self._tasks:
             return
+        self._task_pending[runtime_id] = max(through_height, self._task_pending.get(runtime_id, 0))
         active = self._task_drains.get(runtime_id)
         if active is None or active.done():
             self._task_drains[runtime_id] = asyncio.create_task(self._drain_task(runtime_id))
-            return
-        self._task_pending.add(runtime_id)
 
     async def request_sync_by_source(
         self,
         network_id: str,
         contract: str,
         event: str,
+        *,
+        through_height: int = 0,
     ) -> None:
         for runtime_id in self._tasks_by_source.get((network_id, contract, event), set()):
-            await self.request_sync(runtime_id)
+            await self.request_sync(runtime_id, through_height=through_height)
 
     async def request_sync_all(self) -> None:
         for runtime_id in list(self._tasks):
@@ -438,8 +437,10 @@ class XianEventTriggerService:
         event_data = result.get("data", {})
         if event_data.get("type") != "tendermint/event/Tx":
             return
+        raw_height = event_data.get("value", {}).get("TxResult", {}).get("height")
+        height = int(raw_height) if str(raw_height).isdecimal() else 0
         for contract, event in iter_contract_events_from_tx_event(event_data):
-            await self.request_sync_by_source(network_id, contract, event)
+            await self.request_sync_by_source(network_id, contract, event, through_height=height)
 
     async def _seed_cursor(self, task: XianEventTask) -> None:
         cursor_exists = await self.redis.exists(task.cursor_key)
@@ -466,19 +467,18 @@ class XianEventTriggerService:
 
     async def _drain_task(self, runtime_id: str) -> None:
         try:
-            while runtime_id in self._tasks:
-                self._task_pending.discard(runtime_id)
-                task = self._tasks.get(runtime_id)
-                if task is None:
-                    return
-                await self._sync_task(task)
-                if runtime_id not in self._task_pending:
-                    return
+            while runtime_id in self._tasks and runtime_id in self._task_pending:
+                height = self._task_pending.pop(runtime_id)
+                await self._sync_task(self._tasks[runtime_id], through_height=height)
         finally:
             self._task_drains.pop(runtime_id, None)
-            self._task_pending.discard(runtime_id)
+            self._task_pending.pop(runtime_id, None)
 
-    async def _sync_task(self, task: XianEventTask) -> None:
+    async def _sync_task(self, task: XianEventTask, *, through_height: int = 0) -> None:
+        # A Tx can arrive a block before BDS exposes its events. Briefly
+        # retry only this task, then leave longer gaps to periodic recovery.
+        retries = 10
+        indexed_height = 0
         cursor = await self._get_cursor(task)
         async with self._xian_client(task.network_id) as client:
             while True:
@@ -488,18 +488,20 @@ class XianEventTriggerService:
                     limit=self.batch_limit,
                     after_id=cursor,
                 )
-                if not events:
-                    return
-
                 for event in events:
                     if event.id is None:
                         continue
                     await self._process_event(task, event)
                     cursor = event.id
+                    indexed_height = event.block_height or 0
                     await self.redis.set(task.cursor_key, cursor)
 
-                if len(events) < self.batch_limit:
+                if events and len(events) == self.batch_limit:
+                    continue
+                if indexed_height >= through_height or retries == 0:
                     return
+                retries -= 1
+                await asyncio.sleep(0.2)
 
     async def _dispatch_event(
         self,

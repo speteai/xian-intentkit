@@ -1,12 +1,14 @@
 """Feed indexed Xian events into the v4 scheduler without running the v2 engine."""
 
 import asyncio
+import logging
 import time
 from typing import Any, override
 
 import psycopg
 from psycopg.rows import dict_row
 from redis.asyncio import Redis
+from redis.exceptions import RedisError
 from xian_py.models import IndexedEvent
 
 from intentkit.config.config import config
@@ -81,6 +83,14 @@ class V4Events(XianEventTriggerService):
                 params,
             )
             if result.rowcount:
+                # The autocommit UPDATE is durable. A lost wake-up only delays
+                # dispatch until the next scheduler recovery scan.
+                try:
+                    await self.redis.publish("intentkit:xian_event:pending", "")
+                except RedisError:
+                    logging.getLogger(__name__).warning(
+                        "Could not wake the Xian scheduler for task %s", task.task_id, exc_info=True
+                    )
                 await self.redis.set(task.last_run_key, str(time.time()))
                 return
             check = await self.db.execute(

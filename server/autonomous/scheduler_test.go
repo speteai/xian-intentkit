@@ -66,7 +66,7 @@ func TestClaimDueSplitsWorkAcrossInstances(t *testing.T) {
 		s := f.scheduler()
 		wg.Go(func() {
 			<-start
-			runs, err := s.claimDue(ctx, slot, perInstance)
+			runs, err := s.claimDue(ctx, slot, perInstance, true)
 			assert.NoError(t, err)
 			assert.LessOrEqual(t, len(runs), perInstance, "an instance claims only what it can run")
 			mu.Lock()
@@ -103,7 +103,7 @@ func TestClaimDueSplitsWorkAcrossInstances(t *testing.T) {
 	}
 
 	// Nothing is due any more for that slot.
-	runs, err := f.scheduler().claimDue(ctx, slot, 100)
+	runs, err := f.scheduler().claimDue(ctx, slot, 100, true)
 	require.NoError(t, err)
 	assert.Empty(t, runs)
 }
@@ -117,7 +117,7 @@ func TestClaimDueSkipsOverlapAndExpiresStale(t *testing.T) {
 	slot, next := slotBefore(t, task.Cron, time.Now())
 	f.setNextRun(t, task.ID, nil) // NULL is due at once
 
-	runs, err := s.claimDue(ctx, slot, 10)
+	runs, err := s.claimDue(ctx, slot, 10, true)
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	first := runs[0].exec
@@ -127,7 +127,7 @@ func TestClaimDueSkipsOverlapAndExpiresStale(t *testing.T) {
 
 	// The next slot overlaps the running execution: skipped, but consumed.
 	sched, _ := parseSchedule(task.Cron)
-	runs, err = s.claimDue(ctx, next, 10)
+	runs, err = s.claimDue(ctx, next, 10, true)
 	require.NoError(t, err)
 	assert.Empty(t, runs)
 	assert.Len(t, f.executions(t, task.ID), 1)
@@ -139,7 +139,7 @@ func TestClaimDueSkipsOverlapAndExpiresStale(t *testing.T) {
 
 	// Once the running execution is stale it is marked interrupted.
 	require.NoError(t, f.db.Exec("UPDATE autonomous_executions SET started_at = now() - interval '31 minutes' WHERE id = ?", first.ID).Error)
-	runs, err = s.claimDue(ctx, sched.Next(next), 10)
+	runs, err = s.claimDue(ctx, sched.Next(next), 10, true)
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	execs := f.executions(t, task.ID)
@@ -184,7 +184,7 @@ func TestClaimDueEdgeCases(t *testing.T) {
 	broken := f.add(t, TaskInput{Cron: "0 9 * * *", Prompt: "p"})
 	require.NoError(t, f.db.Exec("UPDATE autonomous_tasks SET cron = '50-10 9 * * *', next_run_time = NULL WHERE id = ?", broken.ID).Error)
 
-	runs, err := s.claimDue(ctx, monday.Add(time.Minute), 10)
+	runs, err := s.claimDue(ctx, monday.Add(time.Minute), 10, true)
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	assert.Equal(t, local.ID, runs[0].task.ID)
@@ -200,7 +200,7 @@ func TestClaimDueEdgeCases(t *testing.T) {
 
 	// The shifted weekly value comes due on Tuesday: no fire time within
 	// the grace window, so it moves to the next Monday without a run.
-	_, err = s.claimDue(ctx, monday.Add(24*time.Hour+time.Minute), 10)
+	_, err = s.claimDue(ctx, monday.Add(24*time.Hour+time.Minute), 10, true)
 	require.NoError(t, err)
 	assert.Empty(t, f.executions(t, weekly.ID))
 	assert.True(t, f.task(t, weekly.ID).NextRunTime.Equal(monday.AddDate(0, 0, 7)))
@@ -211,7 +211,7 @@ func TestClaimDueEdgeCases(t *testing.T) {
 		full.sem <- struct{}{}
 	}
 	f.setNextRun(t, later.ID, nil)
-	full.tick(ctx, monday.Add(time.Minute))
+	full.tick(ctx, monday.Add(time.Minute), true)
 	assert.Nil(t, f.task(t, later.ID).NextRunTime)
 }
 

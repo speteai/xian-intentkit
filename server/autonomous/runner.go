@@ -38,6 +38,9 @@ type Runner struct {
 	eng *engine.Engine
 	log *zap.Logger
 	wg  sync.WaitGroup
+
+	// Coalesce wake-ups when a run releases capacity or unblocks its own task.
+	slotFreed chan struct{}
 }
 
 // NewRunner returns a runner on the engine.
@@ -74,9 +77,15 @@ func (r *Runner) RunNow(ctx context.Context, teamID, taskID, userID string) (*mo
 // the run is recorded.
 func (r *Runner) start(t *models.AutonomousTask, exec *models.AutonomousExecution, userID string, done func()) {
 	r.wg.Go(func() {
-		if done != nil {
-			defer done()
-		}
+		defer func() {
+			if done != nil {
+				done()
+			}
+			select {
+			case r.slotFreed <- struct{}{}:
+			default:
+			}
+		}()
 		// Detached: a shutdown lets the run finish within the engine's
 		// run timeout, like any other run.
 		r.execute(context.Background(), t, exec, userID)

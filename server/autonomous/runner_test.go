@@ -17,7 +17,7 @@ import (
 
 // runTick runs one scheduler tick and waits for its runs.
 func runTick(s *Scheduler, at time.Time) {
-	s.tick(context.Background(), at)
+	s.tick(context.Background(), at, true)
 	s.Runner.Wait()
 }
 

@@ -26,16 +26,15 @@ const (
 	// tickJitter spreads the instances' wakeups a little.
 	tickJitter = 2 * time.Second
 
+	xianPendingChannel = "intentkit:xian_event:pending"
+
 	heartbeatKey = "intentkit:heartbeat:autonomous"
 	heartbeatTTL = 16 * time.Minute
 )
 
-// Scheduler starts due task runs. Every instance runs one; it keeps no
-// task state in memory. Once a minute it locks the due tasks it has room
-// for (next_run_time passed, FOR UPDATE SKIP LOCKED, so instances split
-// the work), advances their next_run_time past now and claims their
-// executions (one running execution per task) in the same transaction:
-// each slot runs exactly once across instances.
+// Scheduler claims due work on startup and once a minute. Xian events also
+// wake it as soon as the listener commits a pending prompt. Only the database
+// decides which instance claims each run, even after missed or repeated wakes.
 type Scheduler struct {
 	// Runner executes the claimed runs (set Runner.Lead for lead tasks).
 	Runner *Runner
@@ -50,13 +49,22 @@ type Scheduler struct {
 
 // NewScheduler returns a scheduler with its own runner.
 func NewScheduler(env *tool.Env, eng *engine.Engine) *Scheduler {
-	return &Scheduler{Runner: NewRunner(env, eng), env: env, log: env.Log.Named("autonomous")}
+	runner := NewRunner(env, eng)
+	runner.slotFreed = make(chan struct{}, 1)
+	return &Scheduler{Runner: runner, env: env, log: env.Log.Named("autonomous")}
 }
 
 // Run schedules until ctx ends. Started runs continue; Runner.Wait waits
 // for them.
 func (s *Scheduler) Run(ctx context.Context) error {
 	s.init()
+	var events <-chan any
+	if s.env.Redis != nil {
+		sub := s.env.Redis.Subscribe(ctx, xianPendingChannel)
+		defer func() { _ = sub.Close() }()
+		// A (re)subscription also wakes us to recover missed publications.
+		events = sub.ChannelWithSubscriptions()
+	}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for {
@@ -64,10 +72,18 @@ func (s *Scheduler) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-timer.C:
+			s.heartbeat(ctx)
+			s.tick(ctx, time.Now(), true)
+			now := time.Now()
+			timer.Reset(now.Truncate(time.Minute).Add(time.Minute).Sub(now) + rand.N(tickJitter))
+			continue
+		case _, ok := <-events:
+			if !ok {
+				events = nil
+			}
+		case <-s.Runner.slotFreed:
 		}
-		s.tick(ctx, time.Now())
-		now := time.Now()
-		timer.Reset(now.Truncate(time.Minute).Add(time.Minute).Sub(now) + rand.N(tickJitter))
+		s.tick(ctx, time.Now(), false)
 	}
 }
 
@@ -81,13 +97,12 @@ func (s *Scheduler) init() {
 
 // tick claims and starts the runs due at now, up to the free run slots.
 // Only tick acquires slots, so the free count cannot shrink meanwhile.
-func (s *Scheduler) tick(ctx context.Context, now time.Time) {
-	s.heartbeat(ctx)
+func (s *Scheduler) tick(ctx context.Context, now time.Time, includeCron bool) {
 	free := cap(s.sem) - len(s.sem)
 	if free == 0 {
 		return
 	}
-	runs, err := s.claimDue(ctx, now, free)
+	runs, err := s.claimDue(ctx, now, free, includeCron)
 	if err != nil {
 		if ctx.Err() == nil {
 			s.log.Error("claim due autonomous tasks", zap.Error(err))
@@ -118,17 +133,21 @@ type dueTask struct {
 // of statements however many are due). A task whose team has no owner, or
 // whose last fire time is beyond the grace window, only has its next run
 // advanced; one with a run still in progress skips this slot.
-func (s *Scheduler) claimDue(ctx context.Context, now time.Time, limit int) ([]claimedRun, error) {
+func (s *Scheduler) claimDue(ctx context.Context, now time.Time, limit int, includeCron bool) ([]claimedRun, error) {
 	var runs []claimedRun
 	err := s.env.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var due []dueTask
 		if err := tx.Raw(`SELECT t.*, (SELECT m.user_id FROM team_members m
 				WHERE m.team_id = t.team_id AND m.role = ? LIMIT 1) AS owner
 			FROM autonomous_tasks t
-			WHERE t.enabled AND ((t.xian_event IS NULL AND (t.next_run_time IS NULL OR t.next_run_time <= ?))
-                OR (t.xian_event IS NOT NULL AND t.xian_pending_prompt IS NOT NULL))
+			WHERE t.enabled AND (
+				(? AND t.xian_event IS NULL AND (t.next_run_time IS NULL OR t.next_run_time <= ?))
+				OR (t.xian_event IS NOT NULL AND t.xian_pending_prompt IS NOT NULL
+					AND NOT EXISTS (SELECT 1 FROM autonomous_executions e
+						WHERE e.task_id = t.id AND e.status = 'running' AND e.started_at > ?))
+			)
 			ORDER BY t.next_run_time NULLS FIRST
-			LIMIT ? FOR UPDATE OF t SKIP LOCKED`, models.RoleOwner, now, limit).Scan(&due).Error; err != nil {
+			LIMIT ? FOR UPDATE OF t SKIP LOCKED`, models.RoleOwner, includeCron, now, time.Now().Add(-StaleAfter), limit).Scan(&due).Error; err != nil {
 			return err
 		}
 		if len(due) == 0 {
@@ -138,41 +157,13 @@ func (s *Scheduler) claimDue(ctx context.Context, now time.Time, limit int) ([]c
 		var execs []*models.AutonomousExecution
 		for i := range due {
 			t := &due[i]
-			if t.XianEvent.Valid {
-				if owner := ownerOf(t); owner != "" && t.XianPendingPrompt != nil {
-					t.Prompt = *t.XianPendingPrompt
-					e := newExecution(&t.AutonomousTask, models.ExecutionTriggerXian, nil)
-					execs = append(execs, e)
-					runs = append(runs, claimedRun{task: t.AutonomousTask, exec: e, owner: owner, adv: len(advance)})
-					advance = append(advance, taskAdvance{id: t.ID})
-				}
-				continue
-			}
-			sched, err := parseSchedule(t.Cron)
-			next := time.Time{}
-			if err == nil {
-				next = sched.Next(now)
-			}
-			if next.IsZero() {
-				// A cron from before validation that cannot (or will never)
-				// run: flag the task and look again in a day.
-				s.log.Warn("task has an unusable cron", zap.String("task", t.ID), zap.String("cron", t.Cron))
-				advance = append(advance, taskAdvance{t.ID, now.Add(parkFor), models.TaskStatusError})
-				continue
-			}
 			owner := ownerOf(t)
-			slot := latestFire(sched, now)
-			if slot.IsZero() || owner == "" {
-				if owner == "" {
-					s.log.Warn("task skipped: team has no owner", zap.String("task", t.ID))
-				}
-				advance = append(advance, taskAdvance{t.ID, next, ""})
-				continue
+			update, e := s.prepareRun(t, owner, now)
+			if e != nil {
+				execs = append(execs, e)
+				runs = append(runs, claimedRun{task: t.AutonomousTask, exec: e, owner: owner, adv: len(advance)})
 			}
-			e := newExecution(&t.AutonomousTask, models.ExecutionTriggerCron, nil)
-			execs = append(execs, e)
-			runs = append(runs, claimedRun{task: t.AutonomousTask, exec: e, owner: owner, adv: len(advance)})
-			advance = append(advance, taskAdvance{t.ID, next, ""})
+			advance = append(advance, update)
 		}
 		started, err := claimExecutions(tx, execs)
 		if err != nil {
@@ -181,7 +172,7 @@ func (s *Scheduler) claimDue(ctx context.Context, now time.Time, limit int) ([]c
 		kept := runs[:0]
 		for _, r := range runs {
 			if !started[r.exec.ID] {
-				// The slot is consumed: overlapping runs are skipped.
+				// A concurrent claim consumes a cron slot but leaves a pending event intact.
 				s.log.Warn("task skipped: a previous run is still in progress", zap.String("task", r.task.ID))
 				continue
 			}
@@ -195,6 +186,35 @@ func (s *Scheduler) claimDue(ctx context.Context, now time.Time, limit int) ([]c
 		return nil, err
 	}
 	return runs, nil
+}
+
+// prepareRun advances cron schedules even when a slot is missed. Event
+// prompts stay pending until the execution is successfully claimed.
+func (s *Scheduler) prepareRun(t *dueTask, owner string, now time.Time) (taskAdvance, *models.AutonomousExecution) {
+	update := taskAdvance{id: t.ID}
+	if t.XianEvent.Valid {
+		if owner == "" || t.XianPendingPrompt == nil {
+			return update, nil
+		}
+		t.Prompt = *t.XianPendingPrompt
+		return update, newExecution(&t.AutonomousTask, models.ExecutionTriggerXian, nil)
+	}
+	sched, err := parseSchedule(t.Cron)
+	if err == nil {
+		update.next = sched.Next(now)
+	}
+	if update.next.IsZero() {
+		s.log.Warn("task has an unusable cron", zap.String("task", t.ID), zap.String("cron", t.Cron))
+		return taskAdvance{t.ID, now.Add(parkFor), models.TaskStatusError}, nil
+	}
+	if owner == "" {
+		s.log.Warn("task skipped: team has no owner", zap.String("task", t.ID))
+		return update, nil
+	}
+	if latestFire(sched, now).IsZero() {
+		return update, nil
+	}
+	return update, newExecution(&t.AutonomousTask, models.ExecutionTriggerCron, nil)
 }
 
 // ownerOf returns the user a scheduled run acts as: the team owner ("" for
