@@ -281,7 +281,6 @@ class XianEventTriggerService:
             return
 
         refreshed_tasks: dict[str, XianEventTask] = {}
-        refreshed_sources: dict[tuple[str, str, str], set[str]] = defaultdict(set)
 
         async with get_session() as db:
             for row in task_rows:
@@ -316,7 +315,13 @@ class XianEventTriggerService:
                     trigger=task_model.xian_event,
                 )
                 refreshed_tasks[task.runtime_id] = task
-                refreshed_sources[task.source_key].add(task.runtime_id)
+        await self.install_tasks(refreshed_tasks)
+
+    async def install_tasks(self, refreshed_tasks: dict[str, XianEventTask]) -> None:
+        """Share listener and cursor lifecycle across both scheduler versions."""
+        refreshed_sources: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+        for task in refreshed_tasks.values():
+            refreshed_sources[task.source_key].add(task.runtime_id)
 
         if not refreshed_tasks:
             self._tasks = {}

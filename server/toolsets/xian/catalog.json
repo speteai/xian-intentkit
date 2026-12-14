@@ -1,0 +1,568 @@
+[
+  {
+    "name": "xian_get_wallet_details",
+    "description": "Get the connected Xian wallet address, configured network, chain ID, RPC endpoint, and native XIAN balance.",
+    "parameters": {
+      "description": "Empty schema for tools without arguments.",
+      "properties": {},
+      "title": "NoArgsSchema",
+      "type": "object"
+    }
+  },
+  {
+    "name": "xian_get_token_balance",
+    "description": "Get the balance of a Xian token contract for a wallet address. Defaults to the agent wallet and the native 'currency' token.",
+    "parameters": {
+      "properties": {
+        "token_contract": {
+          "default": "currency",
+          "description": "Token contract name. Use 'currency' for the native Xian token.",
+          "title": "Token Contract",
+          "type": "string"
+        },
+        "address": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Wallet address to query. Defaults to the agent wallet address.",
+          "title": "Address"
+        }
+      },
+      "title": "XianGetTokenBalanceInput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "xian_transfer_tokens",
+    "description": "Transfer Xian native currency or another Xian token contract to a destination address.",
+    "parameters": {
+      "properties": {
+        "to_address": {
+          "description": "Destination Xian wallet address.",
+          "title": "To Address",
+          "type": "string"
+        },
+        "amount": {
+          "description": "Amount to transfer. Supports integer or decimal token values.",
+          "title": "Amount",
+          "type": "string"
+        },
+        "token_contract": {
+          "default": "currency",
+          "description": "Token contract name. Use 'currency' for native XIAN.",
+          "title": "Token Contract",
+          "type": "string"
+        },
+        "mode": {
+          "default": "checktx",
+          "description": "Broadcast mode for the transaction.",
+          "enum": [
+            "async",
+            "checktx",
+            "commit"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "wait_for_tx": {
+          "default": true,
+          "description": "Wait for the final transaction receipt when possible.",
+          "title": "Wait For Tx",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "to_address",
+        "amount"
+      ],
+      "title": "XianTransferTokensInput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "xian_approve_tokens",
+    "description": "Approve a spender to use tokens from the agent's Xian wallet.",
+    "parameters": {
+      "properties": {
+        "spender": {
+          "description": "Contract or address to approve.",
+          "title": "Spender",
+          "type": "string"
+        },
+        "amount": {
+          "description": "Allowance amount to approve.",
+          "title": "Amount",
+          "type": "string"
+        },
+        "token_contract": {
+          "default": "currency",
+          "description": "Token contract name. Use 'currency' for native XIAN.",
+          "title": "Token Contract",
+          "type": "string"
+        },
+        "mode": {
+          "default": "checktx",
+          "description": "Broadcast mode for the approval transaction.",
+          "enum": [
+            "async",
+            "checktx",
+            "commit"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "wait_for_tx": {
+          "default": true,
+          "description": "Wait for the final transaction receipt when possible.",
+          "title": "Wait For Tx",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "spender",
+        "amount"
+      ],
+      "title": "XianApproveTokensInput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "xian_get_allowance",
+    "description": "Read the current token allowance for a spender on a Xian token contract.",
+    "parameters": {
+      "properties": {
+        "spender": {
+          "description": "Approved spender to inspect.",
+          "title": "Spender",
+          "type": "string"
+        },
+        "token_contract": {
+          "default": "currency",
+          "description": "Token contract name. Use 'currency' for native XIAN.",
+          "title": "Token Contract",
+          "type": "string"
+        },
+        "owner": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Owner address. Defaults to the agent wallet address.",
+          "title": "Owner"
+        }
+      },
+      "required": [
+        "spender"
+      ],
+      "title": "XianGetAllowanceInput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "xian_read_contract_state",
+    "description": "Read a raw state value from a Xian contract variable and optional key path.",
+    "parameters": {
+      "properties": {
+        "contract": {
+          "description": "Contract name.",
+          "title": "Contract",
+          "type": "string"
+        },
+        "variable": {
+          "description": "State variable name.",
+          "title": "Variable",
+          "type": "string"
+        },
+        "keys": {
+          "description": "Optional state key suffix values.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Keys",
+          "type": "array"
+        }
+      },
+      "required": [
+        "contract",
+        "variable"
+      ],
+      "title": "XianReadContractStateInput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "xian_call_contract",
+    "description": "Call a read-only Xian contract function using the SDK simulation path.",
+    "parameters": {
+      "properties": {
+        "contract": {
+          "description": "Contract name.",
+          "title": "Contract",
+          "type": "string"
+        },
+        "function": {
+          "description": "Read-only function name.",
+          "title": "Function",
+          "type": "string"
+        },
+        "kwargs": {
+          "additionalProperties": true,
+          "description": "Function keyword arguments.",
+          "title": "Kwargs",
+          "type": "object"
+        }
+      },
+      "required": [
+        "contract",
+        "function"
+      ],
+      "title": "XianCallContractInput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "xian_send_contract_transaction",
+    "description": "Submit a writable transaction to a Xian contract function with explicit broadcast mode and optional stamp/nonce overrides.",
+    "parameters": {
+      "properties": {
+        "contract": {
+          "description": "Contract name.",
+          "title": "Contract",
+          "type": "string"
+        },
+        "function": {
+          "description": "Writable function name.",
+          "title": "Function",
+          "type": "string"
+        },
+        "kwargs": {
+          "additionalProperties": true,
+          "description": "Function keyword arguments.",
+          "title": "Kwargs",
+          "type": "object"
+        },
+        "stamps": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional explicit stamp limit. Defaults to SDK estimation.",
+          "title": "Stamps"
+        },
+        "nonce": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional explicit nonce override.",
+          "title": "Nonce"
+        },
+        "mode": {
+          "default": "checktx",
+          "description": "Broadcast mode for the transaction.",
+          "enum": [
+            "async",
+            "checktx",
+            "commit"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "wait_for_tx": {
+          "default": true,
+          "description": "Wait for the final transaction receipt when possible.",
+          "title": "Wait For Tx",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "contract",
+        "function"
+      ],
+      "title": "XianSendContractTransactionInput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "xian_dex_quote",
+    "description": "Quote a single-pair trade on the Xian DEX using the current con_dex router. Returns pair ID, fee, and direct execution bounds.",
+    "parameters": {
+      "properties": {
+        "side": {
+          "description": "Trade direction. 'buy' means amount is desired output. 'sell' means amount is the input to sell.",
+          "enum": [
+            "buy",
+            "sell"
+          ],
+          "title": "Side",
+          "type": "string"
+        },
+        "buy_token": {
+          "description": "Token contract to receive.",
+          "title": "Buy Token",
+          "type": "string"
+        },
+        "sell_token": {
+          "description": "Token contract to spend.",
+          "title": "Sell Token",
+          "type": "string"
+        },
+        "amount": {
+          "description": "Human-readable numeric amount. Meaning depends on side.",
+          "title": "Amount",
+          "type": "string"
+        },
+        "slippage": {
+          "default": 1,
+          "description": "Slippage tolerance percentage used for execution planning.",
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Slippage",
+          "type": "number"
+        },
+        "dex_contract": {
+          "default": "con_dex",
+          "description": "DEX router contract name.",
+          "title": "Dex Contract",
+          "type": "string"
+        },
+        "dex_helper_contract": {
+          "default": "con_dex_helper",
+          "description": "Deprecated. Single-pair execution now uses the router contract directly to reduce fee overhead.",
+          "title": "Dex Helper Contract",
+          "type": "string"
+        },
+        "pairs_contract": {
+          "default": "con_pairs",
+          "description": "DEX pair registry contract name.",
+          "title": "Pairs Contract",
+          "type": "string"
+        }
+      },
+      "required": [
+        "side",
+        "buy_token",
+        "sell_token",
+        "amount"
+      ],
+      "title": "XianDexQuoteInput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "xian_dex_trade",
+    "description": "Execute a single-pair trade on the Xian DEX through the con_dex router. Quotes the trade first, checks allowance, optionally approves, then submits a direct router swap transaction.",
+    "parameters": {
+      "properties": {
+        "side": {
+          "description": "Trade direction. 'buy' means amount is desired output. 'sell' means amount is the input to sell.",
+          "enum": [
+            "buy",
+            "sell"
+          ],
+          "title": "Side",
+          "type": "string"
+        },
+        "buy_token": {
+          "description": "Token contract to receive.",
+          "title": "Buy Token",
+          "type": "string"
+        },
+        "sell_token": {
+          "description": "Token contract to spend.",
+          "title": "Sell Token",
+          "type": "string"
+        },
+        "amount": {
+          "description": "Human-readable numeric amount. Meaning depends on side.",
+          "title": "Amount",
+          "type": "string"
+        },
+        "slippage": {
+          "default": 1,
+          "description": "Allowed slippage percentage.",
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Slippage",
+          "type": "number"
+        },
+        "deadline_minutes": {
+          "default": 5,
+          "description": "Minutes from now before the router trade expires.",
+          "maximum": 1440,
+          "minimum": 1,
+          "title": "Deadline Minutes",
+          "type": "integer"
+        },
+        "auto_approve": {
+          "default": true,
+          "description": "Automatically approve the DEX router to spend the sell token when allowance is insufficient.",
+          "title": "Auto Approve",
+          "type": "boolean"
+        },
+        "mode": {
+          "default": "commit",
+          "description": "Broadcast mode for the trade transaction.",
+          "enum": [
+            "async",
+            "checktx",
+            "commit"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "wait_for_tx": {
+          "default": true,
+          "description": "Wait for the final transaction receipt when possible.",
+          "title": "Wait For Tx",
+          "type": "boolean"
+        },
+        "dex_contract": {
+          "default": "con_dex",
+          "description": "DEX router contract name.",
+          "title": "Dex Contract",
+          "type": "string"
+        },
+        "dex_helper_contract": {
+          "default": "con_dex_helper",
+          "description": "Deprecated. Single-pair execution now uses dex_contract directly to reduce fee overhead.",
+          "title": "Dex Helper Contract",
+          "type": "string"
+        },
+        "pairs_contract": {
+          "default": "con_pairs",
+          "description": "DEX pair registry contract name.",
+          "title": "Pairs Contract",
+          "type": "string"
+        }
+      },
+      "required": [
+        "side",
+        "buy_token",
+        "sell_token",
+        "amount"
+      ],
+      "title": "XianDexTradeInput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "xian_get_transaction",
+    "description": "Fetch a Xian transaction receipt and, when indexed data is available, return the indexed transaction summary.",
+    "parameters": {
+      "properties": {
+        "tx_hash": {
+          "description": "Transaction hash to inspect.",
+          "title": "Tx Hash",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tx_hash"
+      ],
+      "title": "XianGetTransactionInput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "xian_get_events_for_tx",
+    "description": "Fetch the indexed Xian events emitted by a specific transaction hash.",
+    "parameters": {
+      "properties": {
+        "tx_hash": {
+          "description": "Transaction hash to inspect for indexed events.",
+          "title": "Tx Hash",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tx_hash"
+      ],
+      "title": "XianGetEventsForTxInput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "xian_list_events",
+    "description": "List indexed events for a Xian contract and event name.",
+    "parameters": {
+      "properties": {
+        "contract": {
+          "description": "Contract name.",
+          "title": "Contract",
+          "type": "string"
+        },
+        "event": {
+          "description": "Event name.",
+          "title": "Event",
+          "type": "string"
+        },
+        "limit": {
+          "default": 20,
+          "description": "Maximum events to return.",
+          "maximum": 100,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Offset when after_id is not used.",
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "after_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Resume listing from the first event after this indexed event ID.",
+          "title": "After Id"
+        }
+      },
+      "required": [
+        "contract",
+        "event"
+      ],
+      "title": "XianListEventsInput",
+      "type": "object"
+    }
+  },
+  {
+    "name": "xian_get_chain_status",
+    "description": "Get the live Xian node status and, when available, the BDS indexer status.",
+    "parameters": {
+      "description": "Empty schema for tools without arguments.",
+      "properties": {},
+      "title": "NoArgsSchema",
+      "type": "object"
+    }
+  }
+]

@@ -76,3 +76,9 @@ tests/
 # Local development artifacts
 wallet_data.txt
 *.response
+
+frontend-v4/
+graphify-out/
+.metrics/
+!intentkit/**/*.md
+!intentkit/LICENSE

@@ -552,3 +552,30 @@ async def test_seed_cursor_primes_dex_baseline_from_fixed_payload(monkeypatch):
     baseline_raw = await redis.get(task.dex_baseline_key("1"))
     assert baseline_raw is not None
     assert '"price": "1.5"' in baseline_raw
+
+
+@pytest.mark.asyncio
+async def test_v4_event_worker_queues_only_matching_events(monkeypatch):
+    from app.xian_events_v4 import V4Events
+
+    redis = AsyncMock(wraps=FakeRedis())
+    db = AsyncMock()
+    service = V4Events(redis, db)
+    task = _task(filters={"to": "alice"})
+    client = FakeClient(
+        [
+            [
+                _indexed_event(event_id=1, payload={"to": "bob"}),
+                _indexed_event(event_id=2, payload={"to": "alice"}),
+            ]
+        ]
+    )
+    monkeypatch.setattr(service, "_xian_client", lambda network_id: client)
+    await redis.set(task.cursor_key, 0)
+    await service._sync_task(task)
+    db.execute.assert_awaited_once()
+    params = db.execute.await_args.args[1]
+    assert '"event_id": 2' in params["prompt"]
+    assert params["task"] == task.task_id
+    assert params["team"] == task.team_id
+    assert await redis.get(task.cursor_key) == "2"

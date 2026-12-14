@@ -1,50 +1,25 @@
 ---
-title: "Architecture"
+title: Architecture
 weight: 1
 ---
 
-# IntentKit Architecture
+IntentKit runs the HTTP API, agent engine, channel adapters, schedules and maintenance jobs in one Go server. The single-user Next.js interface connects to the local API. Team mode checks identity and team membership and uses a separately maintained frontend.
 
-## Overview
+## How a conversation runs
 
-IntentKit is built with a modular architecture that separates concerns into distinct components:
+![A user sends a message to a model. It can take an action, read the result and repeat until it can reply.](agent.webp)
 
-![Architecture](arch.jpg)
+1. The server locks the conversation and loads its history and agent settings.
+2. The engine builds the prompt and offers tools allowed by the agent's selection and the current run.
+3. When the model calls a tool, the engine feeds its result back to the model. Each completed step stores the messages and token estimate together.
+4. Streaming clients receive updates during the run. Callers that wait for completion receive the saved messages.
 
-## Components
+## Shared state
 
-### Entrypoint Layer
-The entrypoint layer serves as the interface between the outside world and the Agent. It provides various integration points including Twitter and Telegram, along with autonomous execution capabilities. This layer includes adapters to handle input/output transformations, rate limiting, and modifications to ensure smooth communication between external services and the internal system.
+PostgreSQL stores agent settings, chat history, model context, memory and scheduled work. S3-compatible storage holds attachments. Replicas share Redis for locks, rate limits and cancellation. Use the same encryption keys on every replica.
 
-### LangGraph Layer
-At the heart of IntentKit lies the LangGraph layer, which orchestrates the AI processing pipeline. It manages the language model interactions, prompt engineering, and tool execution flow. The layer maintains both thread-specific memory for ongoing conversations and a broader agent memory system, enabling contextual awareness and persistent knowledge across interactions.
+## Health and telemetry
 
-### Processing Layer
-Tools and Memory Runtime
+Use `/health` for process liveness and `/ready` before routing traffic. Readiness checks PostgreSQL and any configured Redis and object store. It returns HTTP 503 if a dependency is unavailable. The check does not call a model or upload a file.
 
-### Storage Layer
-The storage layer provides persistent data management across the system. It maintains agent configurations, securely stores credentials, preserves agent state information, and manages the memory store. This layer ensures that all persistent data is properly organized, secured, and readily accessible when needed.
-
-## The Flow
-
-![Flow](agent.webp)
-
-## Key Design Decisions
-
-1. **Agent Caching**
-   - Agents are cached in memory for performance
-   - Cache is invalidated on configuration changes
-
-2. **Tool Management**
-   - Tools are loaded dynamically based on agent configuration
-   - Each tool is isolated and independently maintainable
-
-3. **Error Handling**
-   - Graceful degradation on tool failures
-   - Comprehensive logging for debugging
-   - Quota management to prevent abuse
-
-4. **State Management**
-   - PostgreSQL for persistent storage
-   - In-memory caching for performance
-   - Transaction management for data consistency
+See [OpenTelemetry and Logfire](../tracing/) for traces, logs and runtime metrics.

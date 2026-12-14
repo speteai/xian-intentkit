@@ -45,7 +45,7 @@ class Config(ToolsetConfig):
     states: ToolStates
 
 
-_cache: dict[str, XianBaseTool] = {
+XIAN_TOOLS: dict[str, XianBaseTool] = {
     "xian_get_wallet_details": XianGetWalletDetails(),
     "xian_get_token_balance": XianGetTokenBalance(),
     "xian_transfer_tokens": XianTransferTokens(),
@@ -74,7 +74,7 @@ async def get_tools(
         if state == "disabled":
             continue
         if state == "public" or (state == "private" and is_private):
-            tool = _cache.get(tool_name)
+            tool = XIAN_TOOLS.get(tool_name)
             if tool is not None:
                 tools.append(tool)
 

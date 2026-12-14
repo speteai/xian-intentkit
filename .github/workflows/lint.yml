@@ -1,98 +1,83 @@
-name: Lint
-
+name: Verify
 on:
   push:
     branches: [main]
   pull_request:
-    branches: [ main ]
+    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
-  security-scan:
-    permissions:
-      contents: read
+  server:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: xian-intentkit
+        working-directory: server
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:8-alpine
+        ports: ['6379:6379']
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      INTENTKIT_TEST_PG: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+      INTENTKIT_TEST_REDIS: redis://127.0.0.1:6379
     steps:
-    - uses: actions/checkout@v4
-      with:
-        path: xian-intentkit
-        persist-credentials: false
-
-    - name: Check out the sibling Xian Python SDK
-      uses: actions/checkout@v4
-      with:
-        repository: xian-technology/xian-py
-        # Keep the sibling checkout revisions aligned with uv.lock.
-        ref: 8f63616a72de73524a172dd1cc7a4da1b3a9023e
-        path: xian-py
-        persist-credentials: false
-
-    - name: Check out the SDK's native dependencies
-      uses: actions/checkout@v4
-      with:
-        repository: xian-technology/xian-contracting
-        ref: 944aeeafac27511e4f740fb3e866d9f7b1fa0aa3
-        path: xian-contracting
-        persist-credentials: false
-
-    - name: Set up Python
-      uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-      with:
-        python-version-file: "xian-intentkit/pyproject.toml"
-
-    - name: Install uv
-      uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
-      with:
-        version: "0.13.9"
-
-    - name: Install dependencies
-      run: |
-        uv sync --locked --all-extras --dev
-
-    - name: Ruff Check
-      run: |
-        sh lint.sh ci
-
-    - name: Unit Tests
-      run: |
-        uv run pytest -m "not bdd and not integration"
-
-  go-test:
-    permissions:
-      contents: read
-    runs-on: ubuntu-latest
-    steps:
-    - uses: actions/checkout@v4
-
-    - name: Set up Go
-      uses: actions/setup-go@v5
-      with:
-        go-version-file: "integrations/go.mod"
-        cache-dependency-path: "integrations/go.sum"
-
-    - name: Go Tests
-      working-directory: integrations
-      run: |
-        go test ./...
-
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The Go build cache and race-enabled test binaries can exhaust the
+      # smaller hosted runners. This job never builds Android applications.
+      - name: Reserve space for Go tests
+        if: runner.environment == 'github-hosted'
+        run: |
+          sudo rm -rf -- /usr/local/lib/android/sdk
+          df -h .
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - run: test -z "$(git ls-files -z '*.go' | xargs -0 gofmt -l)"
+      - run: go vet ./...
+      - run: go test -race -count=1 -ldflags="-s -w" ./...
+      - run: CGO_ENABLED=0 go build -trimpath ./cmd/intentkit
+      - run: |
+          docker compose --env-file .env.example config -q
+          APP_DOMAIN=example.com TLS_EMAIL=admin@example.com BASIC_AUTH_USER=test BASIC_AUTH_PASSWORD=test ENCRYPTION_KEYS=test docker compose --env-file .env.example -f deployment-v4/docker-compose.yml config -q
+        working-directory: .
+      - name: Validate release checks and isolation
+        working-directory: .
+        run: |
+          bash -n .github/scripts/acceptance.sh
+          node --check .github/scripts/acceptance.mjs
+          export ARCH=amd64 RELEASE_TAG=v0.0.0
+          export SERVER_DIGEST="sha256:$(printf '%064d' 1)"
+          export FRONTEND_DIGEST="sha256:$(printf '%064d' 2)"
+          bash .github/scripts/acceptance.sh --check
+          if SERVER_DIGEST=latest bash .github/scripts/acceptance.sh --check; then
+            echo 'Expected the release check to reject a mutable server tag' >&2
+            exit 1
+          fi
   frontend:
     permissions:
       contents: read
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: frontend
+        working-directory: frontend-v4
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
     - name: Set up Node
-      uses: actions/setup-node@v4
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: 24
         cache: npm
-        cache-dependency-path: frontend/package-lock.json
+        cache-dependency-path: frontend-v4/package-lock.json
 
     - name: Install dependencies
       run: |

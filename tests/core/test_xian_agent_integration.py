@@ -12,6 +12,7 @@ from intentkit.core.agent import process_agent_wallet
 from intentkit.core.prompt import _build_wallet_section
 from intentkit.models.agent import Agent, AgentVisibility
 from intentkit.models.agent_data import AgentData
+from intentkit.wallets import xian_price
 from intentkit.wallets.xian_networks import XianPriceConfig
 
 
@@ -109,14 +110,14 @@ async def test_get_solana_jupiter_price_usd(monkeypatch):
             return False
 
         async def get(self, url: str, *, params: dict[str, str], timeout: float):
-            assert url == asset_module.JUPITER_PRICE_API_URL
+            assert url == xian_price.JUPITER_PRICE_API_URL
             assert params == {"ids": "Mint123"}
             assert timeout == 30.0
             return MockResponse()
 
-    monkeypatch.setattr(asset_module.httpx, "AsyncClient", lambda: MockClient())
+    monkeypatch.setattr(xian_price.httpx, "AsyncClient", lambda: MockClient())
 
-    price = await asset_module._get_solana_jupiter_price_usd("Mint123")
+    price = await xian_price._get_solana_jupiter_price_usd("Mint123")
 
     assert price == Decimal("1.23")
 
@@ -158,7 +159,7 @@ async def test_agent_asset_xian(monkeypatch):
     monkeypatch.setattr(asset_module, "AgentData", DummyAgentData)
     monkeypatch.setattr(asset_module, "get_xian_wallet_provider", lambda _: provider)
     monkeypatch.setattr(
-        asset_module,
+        xian_price,
         "get_xian_price_config",
         lambda _: XianPriceConfig(network_id="xian-localnet", strategy="none"),
     )
@@ -212,7 +213,7 @@ async def test_agent_asset_xian_uses_fixed_usd_price(monkeypatch):
     monkeypatch.setattr(asset_module, "AgentData", DummyAgentData)
     monkeypatch.setattr(asset_module, "get_xian_wallet_provider", lambda _: provider)
     monkeypatch.setattr(
-        asset_module,
+        xian_price,
         "get_xian_price_config",
         lambda _: XianPriceConfig(
             network_id="xian-localnet",

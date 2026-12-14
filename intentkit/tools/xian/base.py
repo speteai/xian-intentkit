@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from langchain_core.tools.base import ToolException
+from pydantic import PrivateAttr
 
 from intentkit.tools.base import IntentKitTool
 from intentkit.wallets import get_wallet_provider
@@ -17,7 +18,17 @@ class XianBaseTool(IntentKitTool):
 
     category: str = "xian"
 
+    _provider: XianWalletProvider | None = PrivateAttr(default=None)
+
+    def for_wallet(self, provider: XianWalletProvider) -> "XianBaseTool":
+        """Bind one v4 invocation without modifying the shared tool."""
+        bound = self.model_copy()
+        bound._provider = provider
+        return bound
+
     def get_agent_network_id(self) -> str | None:
+        if self._provider is not None:
+            return self._provider.network_id
         return self.get_context().agent.network_id
 
     def ensure_xian_provider(self) -> None:
@@ -40,6 +51,8 @@ class XianBaseTool(IntentKitTool):
             raise ToolException(str(exc)) from exc
 
     async def get_xian_provider(self) -> XianWalletProvider:
+        if self._provider is not None:
+            return self._provider
         self.ensure_xian_provider()
         provider = await get_wallet_provider(self.get_context().agent)
         if not isinstance(provider, XianWalletProvider):

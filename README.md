@@ -18,19 +18,18 @@ for the integration contract.
 flowchart LR
   Stack["xian-stack optional sidecar"] --> Env["Generated deployment env"]
   Env --> IntentKit["IntentKit Compose project"]
-  IntentKit --> API["API server"]
-  IntentKit --> Runner["Autonomous runner"]
-  IntentKit --> Scheduler["Background scheduler"]
+  IntentKit --> API["Go API and scheduler"]
   IntentKit --> Frontend["Next.js agent UI"]
-  IntentKit --> Channels["Telegram and WeChat adapters"]
-  Runner --> Skills["IntentKit skills"]
-  Skills --> XianSkill["Xian skill"]
-  XianSkill --> Node["Xian node"]
+  IntentKit --> Events["Xian event listener"]
+  Events --> API
+  API --> Tools["Xian tools and Python SDK"]
+  Tools --> Node["Xian node"]
+  Events --> Node
 ```
 
 ## Quick Start
 
-Local development with `uv`:
+To work on the Python compatibility runtime, use `uv`.
 
 ```bash
 uv sync
@@ -43,7 +42,11 @@ Run the API server, autonomous runner, and background scheduler from `app/`.
 The Next.js agent management UI lives in `frontend/`. Channel adapters
 (Telegram, WeChat) live in `integrations/`.
 
-For a stack-managed deployment alongside a Xian node:
+For a native development network, add `--intentkit` to
+`xian network localnet start`. See the [localnet guide](../xian-docs-web/tools/xian-intentkit.md)
+for prerequisites, ports and wallet key storage.
+
+Use the stack backend to manage IntentKit alongside a Docker node.
 
 ```bash
 cd ../xian-stack
@@ -53,10 +56,10 @@ python3 ./scripts/backend.py stop   --intentkit
 ```
 
 `xian-stack` runs IntentKit as a separate Compose project with a thin
-stack-owned override file, and generates
-`xian-intentkit/deployment/.env` from `xian-intentkit/.env.example`, the
-operator env, and stack-derived Xian values. The IntentKit Compose file
-itself is unchanged.
+override for the root v4 Compose file. It builds the Go API
+in `server/` and the UI in `frontend-v4/`. The stack generates
+`xian-intentkit/deployment-v4/stack.env` from `xian-intentkit/.env.example`, the
+operator env, and stack-derived Xian values. Protect this file and back it up with the v4 volumes.
 
 For full end-user documentation, see
 [https://intentcat.com/docs/](https://intentcat.com/docs/).

@@ -1,0 +1,132 @@
+name: Xian compatibility
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  xian-tests:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: xian-intentkit
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        path: xian-intentkit
+        persist-credentials: false
+
+    - name: Check out the sibling Xian Python SDK
+      uses: actions/checkout@v4
+      with:
+        repository: xian-technology/xian-py
+        # Keep the sibling checkout revisions aligned with uv.lock.
+        ref: 2490ec10f7f060f507ad1ea2966395884fb61267
+        path: xian-py
+        persist-credentials: false
+
+    - name: Check out the SDK's native dependencies
+      uses: actions/checkout@v4
+      with:
+        repository: xian-technology/xian-contracting
+        ref: 3d79db92fc9b0b318b332664e94e84700df02088
+        path: xian-contracting
+        persist-credentials: false
+
+    - name: Set up Python
+      uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      with:
+        python-version-file: "xian-intentkit/pyproject.toml"
+
+    - name: Install uv
+      uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
+      with:
+        version: "0.13.9"
+
+    - name: Install dependencies
+      run: |
+        uv sync --locked --all-extras --dev
+
+    - name: Ruff Check
+      run: |
+        sh lint.sh ci
+
+    - name: Unit Tests
+      run: |
+        uv run pytest -m "not bdd and not integration"
+
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: xian-intentkit/server/go.mod
+        cache-dependency-path: xian-intentkit/server/go.sum
+
+    - name: Exercise v4 tools with the Python SDK
+      env:
+        INTENTKIT_TEST_PG: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+      run: |
+        source .venv/bin/activate
+        export XIAN_BRIDGE="$PWD/scripts/xian_bridge.py"
+        cd server
+        go test -count=1 -run 'Test(Xian|Bridge|Catalog)' ./agents ./autonomous ./toolsets/xian ./toolsets/x402 ./wallets
+
+  go-test:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version-file: "integrations/go.mod"
+        cache-dependency-path: "integrations/go.sum"
+
+    - name: Go Tests
+      working-directory: integrations
+      run: |
+        go test ./...
+
+  frontend:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Node
+      uses: actions/setup-node@v4
+      with:
+        node-version: 24
+        cache: npm
+        cache-dependency-path: frontend/package-lock.json
+
+    - name: Install dependencies
+      run: |
+        npm ci
+
+    - name: ESLint
+      run: |
+        npm run lint
+
+    - name: Type Check
+      run: |
+        npm run typecheck
+
+    - name: Tests
+      run: |
+        npm test
