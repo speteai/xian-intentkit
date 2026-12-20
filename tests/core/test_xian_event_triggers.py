@@ -188,7 +188,7 @@ async def test_refresh_rebuilds_active_tasks_and_drops_disabled_tasks(monkeypatc
 
 @pytest.mark.asyncio
 async def test_handle_ws_message_wakes_only_tasks_sharing_that_subscription(monkeypatch):
-    service = XianEventTriggerService(FakeRedis())
+    service = XianEventTriggerService(AsyncMock(wraps=FakeRedis()))
     a, b = (_task(filters={"to": name}).source_key for name in ["alice", "bob"])
     service._tasks_by_source[a] = {"a", "a2"}
     service._tasks_by_source[b] = {"b"}
@@ -213,13 +213,14 @@ async def test_handle_ws_message_wakes_only_tasks_sharing_that_subscription(monk
 
 @pytest.mark.asyncio
 async def test_listener_batches_refresh_and_cancel(monkeypatch):
-    service = XianEventTriggerService(FakeRedis())
+    service = XianEventTriggerService(AsyncMock(wraps=FakeRedis()))
 
     async def listen(*args):
         await asyncio.Future()
 
     monkeypatch.setattr(service, "_network_listener_loop", listen)
-    monkeypatch.setattr(service, "_seed_cursor", AsyncMock())
+    seed_cursor = AsyncMock()
+    monkeypatch.setattr(service, "_seed_cursor", seed_cursor)
     tasks = {str(i): replace(_task(filters={"to": str(i)}), runtime_id=str(i)) for i in range(33)}
     tasks["dup"] = replace(tasks["0"], runtime_id="dup")
     try:
@@ -232,7 +233,7 @@ async def test_listener_batches_refresh_and_cancel(monkeypatch):
         await service.install_tasks({"0": changed})
         assert list(service._network_listeners) == [(changed.network_id, (changed.source_key[1],))]
         assert all(t.done() for t in before.values())
-        service._seed_cursor.assert_awaited_with(changed, reset=True)
+        seed_cursor.assert_awaited_with(changed, reset=True)
         await service.install_tasks({})
         assert not service._network_listeners
     finally:
@@ -248,7 +249,7 @@ async def test_listener_sends_only_native_queries_on_reconnect(monkeypatch):
     ws.send_json = AsyncMock()
     ws.__aiter__.return_value = []
     session.ws_connect.return_value.__aenter__.return_value = ws
-    service = XianEventTriggerService(FakeRedis(), session=session)
+    service = XianEventTriggerService(AsyncMock(wraps=FakeRedis()), session=session)
 
     async def pause(delay):
         if ws.send_json.await_count >= 4:
@@ -608,7 +609,9 @@ async def test_v4_burst_waits_for_pending_slot_and_ignores_replay(monkeypatch):
             cursor = await db.execute(
                 "SELECT xian_last_event_id, xian_pending_prompt FROM autonomous_tasks"
             )
-            event_id, prompt = await cursor.fetchone()
+            row = await cursor.fetchone()
+            assert row is not None, "expected a pending event"
+            event_id, prompt = row
             assert f'"tx_hash": "tx-{event_id}"' in prompt
             claimed.append(event_id)
             await db.execute("UPDATE autonomous_tasks SET xian_pending_prompt = NULL")
@@ -630,7 +633,7 @@ async def test_v4_burst_waits_for_pending_slot_and_ignores_replay(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_websocket_wakes_reader_before_bds_has_indexed_block(monkeypatch):
-    redis = FakeRedis()
+    redis = AsyncMock(wraps=FakeRedis())
     task = _task()
     service = XianEventTriggerService(redis, poll_interval_seconds=60)
     service._tasks[task.runtime_id] = task
@@ -651,7 +654,7 @@ async def test_websocket_wakes_reader_before_bds_has_indexed_block(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_websocket_retry_is_bounded_and_preserves_cursor(monkeypatch):
-    redis = FakeRedis()
+    redis = AsyncMock(wraps=FakeRedis())
     task = _task()
     service = XianEventTriggerService(redis)
     await redis.set(task.cursor_key, 7)
@@ -689,7 +692,7 @@ def test_trigger_rejects_invalid_indexed_fields(filters):
 @pytest.mark.asyncio
 async def test_sparse_replay_skips_full_unmatched_pages_and_preserves_delivery_cursor(monkeypatch):
     task = _task(filters={"to": "bob"})
-    redis = FakeRedis()
+    redis = AsyncMock(wraps=FakeRedis())
     service = XianEventTriggerService(redis, batch_limit=2)
     hit = _indexed_event(event_id=5, payload={"to": "bob"})
     client = FakeClient(
@@ -720,7 +723,7 @@ async def test_sparse_replay_skips_full_unmatched_pages_and_preserves_delivery_c
 async def test_filter_change_stops_old_sync_during_index_outage(monkeypatch):
     from xian_py.exception import AbciError
 
-    service = XianEventTriggerService(FakeRedis())
+    service = XianEventTriggerService(AsyncMock(wraps=FakeRedis()))
     monkeypatch.setattr(service, "_sync_network_listeners", AsyncMock())
     original = _task(filters={"to": "alice"})
     other = replace(original, runtime_id="other")
