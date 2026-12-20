@@ -7,6 +7,7 @@ from typing import Any, override
 
 import psycopg
 from psycopg.rows import dict_row
+from pydantic import ValidationError
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from xian_py.models import IndexedEvent
@@ -39,14 +40,20 @@ class V4Events(XianEventTriggerService):
         for row in rows:
             spec = row["xian_event"]
             runtime_id = f"v4:{row['team_id']}:{row['id']}"
+            try:
+                trigger = XianEventTrigger.model_validate(spec)
+                network_id = spec["network_id"]
+            except (ValidationError, KeyError):
+                logging.warning("Skipping invalid Xian event task %s", runtime_id)
+                continue
             tasks[runtime_id] = XianEventTask(
                 runtime_id=runtime_id,
                 team_id=row["team_id"],
                 task_id=row["id"],
                 target_agent_id=row["target_agent_id"],
-                network_id=spec["network_id"],
+                network_id=network_id,
                 prompt=row["prompt"],
-                trigger=XianEventTrigger.model_validate(spec),
+                trigger=trigger,
                 owner_user_id="",
                 has_memory=False,  # Resolved by the Go runner.
             )

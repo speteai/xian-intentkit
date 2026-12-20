@@ -74,3 +74,35 @@ test("agent tasks page hides task actions for agents you can't edit", async ({
   await expect(page.getByRole("button", { name: "New Task" })).toBeHidden();
   expect(unmatched).toEqual([]);
 });
+
+test("submits indexed Xian filters without collapsing duplicate names", async ({ page, baseURL }) => {
+  const unmatched = await open(page, baseURL, "/tasks", "Weekly market brief");
+  const requests: unknown[] = [];
+  await page.route("**/autonomous", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    requests.push(route.request().postDataJSON().xian_event);
+    return route.fulfill({ json: {} });
+  });
+  await page.getByRole("button", { name: "New Task" }).click();
+  const dialog = page.getByRole("alertdialog");
+  await dialog.getByRole("combobox", { name: "Trigger" }).selectOption("event");
+  await dialog.getByPlaceholder("currency").fill("currency");
+  await dialog.getByPlaceholder("Transfer").fill("Transfer");
+  await dialog.getByPlaceholder("Agent ID").fill("agent-1");
+  await dialog.getByLabel(/Trigger Prompt/).fill("Report incoming payments.");
+  for (const i of [1, 2]) {
+    await dialog.getByRole("button", { name: "Add filter" }).click();
+    await dialog.getByLabel(`Field ${i}`).fill("to");
+    await dialog.getByLabel(`Exact value ${i}`).fill(i === 1 ? "alice" : "bob");
+  }
+  const save = dialog.getByRole("button", { name: "Save" });
+  await expect(save).toBeDisabled();
+  await dialog.getByLabel("Field 2").fill("from");
+  await save.click();
+  await expect(dialog).toBeHidden();
+  expect(requests).toEqual([{
+    network_id: "xian-localnet", contract: "currency", event: "Transfer",
+    filters: { to: "alice", from: "bob" },
+  }]);
+  expect(unmatched).toEqual([]);
+});

@@ -11,7 +11,7 @@ from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from aiohttp import web
-from xian_py.models import IndexedEvent
+from xian_py.models import IndexedEvent, IndexedEventPage
 
 from intentkit.abstracts.graph import AgentContext
 from intentkit.core.xian_event_triggers import XianEventTask, XianEventTriggerService
@@ -49,10 +49,12 @@ class FakeClient:
     async def __aexit__(self, exc_type, exc, tb):
         return None
 
-    async def list_events(self, contract, event, limit=100, after_id=None):
-        if self._batches:
-            return self._batches.pop(0)
-        return []
+    async def event_page(self, contract, event, *, filters, limit, after_id):
+        assert not filters
+        items = self._batches.pop(0) if self._batches else []
+        cursor = items[-1].id if items else after_id
+        assert cursor is not None
+        return IndexedEventPage(items, cursor, len(items) == limit)
 
 
 def _indexed_event(

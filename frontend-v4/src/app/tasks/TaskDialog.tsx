@@ -11,7 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AutonomousTask } from "@/lib/api";
-import { XIAN_NETWORKS } from "@/lib/xian";
+import { XIAN_NETWORKS, indexedFilterError, type IndexedFilter } from "@/lib/xian";
 import { cn } from "@/lib/utils";
 
 interface TaskDialogProps {
@@ -48,6 +48,52 @@ function buildFormData(
   };
 }
 
+function IndexedFilters({ rows, onChange, error, readOnly }: {
+  rows: IndexedFilter[];
+  onChange: (rows: IndexedFilter[]) => void;
+  error: string | null;
+  readOnly: boolean;
+}) {
+  const update = (index: number, row: IndexedFilter) => {
+    onChange(rows.map((current, i) => i === index ? row : current));
+  };
+
+  return (
+    <div className="grid gap-2 sm:col-span-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-medium">Indexed filters</span>
+        {!readOnly && rows.length < 3 && (
+          <Button type="button" size="sm" variant="outline"
+            onClick={() => onChange([...rows, ["", ""]])}>
+            Add filter
+          </Button>
+        )}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        All fields must match the same event. For incoming transfers, set
+        <code> to </code>to the recipient address.
+      </p>
+      {rows.map(([name, value], index) => (
+        <div key={index} className="flex gap-2">
+          <Input aria-label={`Field ${index + 1}`} placeholder="Field name" required
+            className="w-1/3" value={name}
+            onChange={(e) => update(index, [e.target.value, value])} />
+          <Input aria-label={`Exact value ${index + 1}`} placeholder="Exact value"
+            className="min-w-0 flex-1" value={value}
+            onChange={(e) => update(index, [name, e.target.value])} />
+          {!readOnly && (
+            <Button type="button" size="sm" variant="ghost" aria-label={`Remove filter ${index + 1}`}
+              onClick={() => onChange(rows.filter((_, i) => i !== index))}>
+              Remove
+            </Button>
+          )}
+        </div>
+      ))}
+      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+    </div>
+  );
+}
+
 export function TaskDialog({
   open,
   onOpenChange,
@@ -55,6 +101,9 @@ export function TaskDialog({
   onSave,
   defaultTargetAgentId,
 }: TaskDialogProps) {
+  const [filters, setFilters] = useState<IndexedFilter[]>(() =>
+    Object.entries(task?.xian_event?.filters ?? {}),
+  );
   const [loading, setLoading] = useState(false);
   const [formData, setFormData] = useState<Partial<AutonomousTask>>(() =>
     buildFormData(task, defaultTargetAgentId),
@@ -71,11 +120,14 @@ export function TaskDialog({
   ) {
     setSynced({ task, open, defaultTargetAgentId });
     setFormData(buildFormData(task, defaultTargetAgentId));
+    setFilters(Object.entries(task?.xian_event?.filters ?? {}));
   }
 
   const trigger = formData.xian_event;
+  const filterError = trigger && !task ? indexedFilterError(filters) : null;
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (filterError) return;
     setLoading(true);
     try {
       // Normalize an empty target agent to null (lead-orchestrated).
@@ -85,6 +137,9 @@ export function TaskDialog({
           ? formData.target_agent_id
           : null,
       };
+      if (trigger && !task && filters.length) {
+        payload.xian_event = { ...trigger, filters: Object.fromEntries(filters) };
+      }
       await onSave(payload);
       onOpenChange(false);
     } catch (error) {
@@ -176,6 +231,10 @@ export function TaskDialog({
                       onChange={(e) => setFormData({ ...formData, xian_event: { ...trigger, [field]: e.target.value } })} />
                   </label>
                 ))}
+                {(!task || filters.length > 0) && (
+                  <IndexedFilters rows={filters} onChange={setFilters}
+                    error={filterError} readOnly={!!task} />
+                )}
               </fieldset>
             ) : (
             <div className="grid gap-2">
@@ -260,7 +319,7 @@ export function TaskDialog({
 
           <AlertDialogFooter>
             <AlertDialogCancel type="button" disabled={loading}>Cancel</AlertDialogCancel>
-            <Button type="submit" disabled={loading}>
+            <Button type="submit" disabled={loading || !!filterError}>
               {loading ? "Saving..." : "Save"}
             </Button>
           </AlertDialogFooter>

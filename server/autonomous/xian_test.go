@@ -143,3 +143,13 @@ func TestXianWakeLeavesCronAndBusyTasksAlone(t *testing.T) {
 	require.Empty(t, f.executions(t, cron.ID))
 	require.Nil(t, f.task(t, cron.ID).NextRunTime)
 }
+
+func TestXianIndexedFilters(t *testing.T) {
+	event := transferInput(t).XianEvent.Data
+	event.Filters = map[string]string{"to": "alice", "from": "bob", "custom": ""}
+	require.NoError(t, validateXianEvent(event))
+	event.Filters["fourth"] = "ignored"
+	require.Error(t, validateXianEvent(event))
+	event.Filters = map[string]string{" ": "value"}
+	require.Error(t, validateXianEvent(event))
+}

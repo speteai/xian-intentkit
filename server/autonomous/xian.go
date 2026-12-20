@@ -29,6 +29,18 @@ func validateXianEvent(e models.XianEvent) error {
 	if d := e.DexPriceChange; d != nil && !d.Valid() {
 		return invalid("Invalid Xian DEX price filter.")
 	}
+	return validateXianFilters(e.Filters)
+}
+
+func validateXianFilters(fields map[string]string) error {
+	if len(fields) > 3 {
+		return invalid("Xian events support at most three indexed filters.")
+	}
+	for key, value := range fields {
+		if !validField(key) || len(value) > 1024 {
+			return invalid("Invalid indexed event name or value.")
+		}
+	}
 	return nil
 }
 

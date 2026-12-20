@@ -108,20 +108,19 @@ class XianEventTrigger(BaseModel):
     contract: str = PydanticField(
         ...,
         description="Exact Xian contract name to monitor.",
-        min_length=1,
+        pattern=r"\S",
         max_length=128,
     )
     event: str = PydanticField(
         ...,
         description="Exact event name to monitor on the contract.",
-        min_length=1,
+        pattern=r"\S",
         max_length=128,
     )
     filters: dict[str, str] | None = PydanticField(
         default=None,
-        description=(
-            "Optional exact-match filters applied against the merged indexed event payload."
-        ),
+        max_length=3,
+        description="Exact matches on up to three indexed contract event fields.",
     )
     cooldown_seconds: int = PydanticField(
         default=0,
@@ -138,6 +137,14 @@ class XianEventTrigger(BaseModel):
             "threshold."
         ),
     )
+
+    @field_validator("filters")
+    @classmethod
+    def validate_indexed_filters(cls, fields: dict[str, str] | None) -> dict[str, str] | None:
+        for name, value in (fields or {}).items():
+            if not name.strip() or len(name) > 128 or len(value.encode()) > 1024:
+                raise ValueError("Invalid indexed event name or value")
+        return fields
 
 
 def minutes_to_cron(minutes: int) -> str:
