@@ -52,7 +52,7 @@ _NETWORK_SPECS: dict[str, dict[str, str | None]] = {
         "env_prefix": "XIAN_DEVNET",
         "rpc_env": "XIAN_DEVNET_RPC_URL",
         "chain_env": "XIAN_DEVNET_CHAIN_ID",
-        "default_chain_id": "xian-testnet-12",
+        "default_chain_id": "xian-devnet-1",
         "default_rpc_url": None,
     },
     "xian-localnet": {
